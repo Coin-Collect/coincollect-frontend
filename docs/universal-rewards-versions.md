@@ -29,7 +29,7 @@ V3.0–V3.10 arası on bir ana teslim vardır. V3.5 ve V3.6 altındaki altı yam
 
 V3.7.0 çalışma kodu hash'i `0x2ca9ed079db8a5a8dfd74d1c0b8780913cee1a3d56912c61655b211c8e2d152f`. Yeniden derlenen V3.7.0 paketi, zincirdeki kütüphane adresleri ve immutable alanlar hesaba katılarak blok 261'de karşılaştırıldı.
 
-Önceden yazılmış V3.3 toplu işlem denemesi sürüm hattına alınmamıştı. V3.8, bu davranışın Direct Treasury tabanındaki numaralı teslimidir. Studio ortam başına tek bir ledger okur. V3.10.0-rc ile Studio, aynı zincire eklenen yeni ledger ve Treasury'yi kullanıyor. V3.7 ve V3.9 adresleri, havuz pozisyonları ve Treasury bakiyeleri kendi kontratlarında korunuyor.
+Önceden yazılmış V3.3 toplu işlem denemesi sürüm hattına alınmamıştı. V3.8, bu davranışın Direct Treasury tabanındaki numaralı teslimidir. V3.10.0-rc öncesinde Studio ortam başına tek bir ledger okurdu. Dağıtım kaydı eklendiğinde Studio aynı zincirdeki birden fazla ledger ve Treasury'yi ayrı ayrı okuyabilir. V3.7 ve V3.9 adresleri, havuz pozisyonları ve Treasury bakiyeleri kendi kontratlarında duruyor.
 
 ### V3.8.0-rc derleme ve kabul testi
 
