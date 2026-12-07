@@ -41,6 +41,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const localHost = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(req.headers.host ?? '')
   const firstPool = parseV3PoolId(process.env.COINCOLLECT_V3_AUTOMATION_FIRST_POOL ?? '1')
   const deployment = getV3Deployment()
+  const target = process.env.VERCEL_ENV
+  const polygonTarget = target ? target === 'production' : process.env.VERCEL !== '1'
   const isolated = Boolean(
     isLocalForkMode &&
       localHost &&
@@ -51,6 +53,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   )
   const polygonAuthorized = Boolean(
     !isLocalForkMode &&
+      polygonTarget &&
       deployment?.chainId === 137 &&
       firstPool &&
       process.env.COINCOLLECT_V3_AUTOMATION === 'polygon' &&
