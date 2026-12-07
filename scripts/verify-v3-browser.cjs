@@ -1583,8 +1583,12 @@ async function testBrowser() {
       await openStudio(fixture.team.limited)
       await has('Connected as Operator')
       const limitedPoolId = (await readBatchPool('poolCount')) + 1n
-      await prepareDirectPool('Limited operator rewards', fixture.token, 'WPOL', '0.025')
-      await has('After allocation · 0.1 WPOL')
+      const tokenAbi = parseAbi(['function symbol() view returns (string)'])
+      const wrappedSymbol = decodeFunctionResult({ abi: tokenAbi, functionName: 'symbol',
+        data: await rpc('eth_call', [{ to: fixture.token,
+          data: encodeFunctionData({ abi: tokenAbi, functionName: 'symbol' }) }, 'latest']) })
+      await prepareDirectPool('Limited operator rewards', fixture.token, wrappedSymbol, '0.025')
+      await has('After allocation · 0.1 ' + wrappedSymbol)
       await click('button', 'Review pool plan')
       await click('button', 'Create pool and reserve rewards')
       await has('Manage pool #' + limitedPoolId)
