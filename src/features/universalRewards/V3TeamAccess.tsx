@@ -111,6 +111,7 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
   const [collection, setCollection] = useState('')
   const [reading, setReading] = useState(false)
   const sheet = useRef<HTMLDialogElement>(null)
+  const pendingVerification = useRef<() => Promise<boolean>>()
   const title = useId()
   const locked = !rightNetwork || action.busy || action.unconfirmed || reading
   const load = useCallback(async () => {
@@ -145,19 +146,43 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
 
   if (!access) return null
   const eligible = studio.supported.filter(({ decimals }) => decimals !== null)
+  const confirmAccessChange = async () => {
+    if (pendingVerification.current && !(await pendingVerification.current())) {
+      throw new Error('The transaction confirmed. Refresh to verify the latest access state.')
+    }
+    pendingVerification.current = undefined
+    team.refresh()
+    refresh()
+    sheet.current?.close()
+  }
   const run = async (mutation: Parameters<typeof operatorCall>[1], verify?: () => Promise<boolean>) => {
     setError('')
+    pendingVerification.current = verify
     try {
-      const receipt = await action.run(operatorCall(deployment, mutation))
-      if (!receipt) return
-      if (verify && !(await verify())) throw new Error('The transaction confirmed. Refresh to verify the latest access state.')
-      team.refresh()
-      refresh()
-      sheet.current?.close()
+      if (await action.run(operatorCall(deployment, mutation))) await confirmAccessChange()
     } catch (failure) {
       setError(describeV3Error(failure))
     }
   }
+  const recheck = async () => {
+    setError('')
+    try {
+      if (await action.recheck()) await confirmAccessChange()
+    } catch (failure) {
+      setError(describeV3Error(failure))
+    }
+  }
+  const progress = (
+    <>
+      {action.message && <V3Muted role="status">{action.message}</V3Muted>}
+      {action.unconfirmed && (
+        <V3Button type="button" $secondary disabled={action.busy} onClick={() => void recheck()}>
+          Check confirmation
+        </V3Button>
+      )}
+      {action.error && <V3Error role="alert">{action.error}</V3Error>}
+    </>
+  )
   const open = async (operator?: NonNullable<typeof team.data>['operators'][number]) => {
     if (!owner || locked) return
     setError('')
@@ -313,8 +338,7 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
           </Panel>
         </>
       )}
-      <div aria-live="polite">{action.message}</div>
-      {action.error && <V3Error role="alert">{action.error}</V3Error>}
+      {progress}
       {error && <V3Error role="alert">{error}</V3Error>}
       <Sheet ref={sheet} aria-labelledby={title} onCancel={(event) => { if (locked) event.preventDefault() }}>
         <h1 id={title}>{editor.step === 'revoke' ? 'Revoke operator access' : editor.account ? 'Manage operator' : 'Add operator'}</h1>
@@ -372,8 +396,8 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
               <div><dt>Network and deployment</dt><dd>Chain {deployment.chainId} · {deployment.id}<br /><code>{deployment.address}</code></dd></div>
             </dl></Brief>
           ) : <V3Muted>Revoke access for {editor.account}. Existing pools, budgets and participant rewards stay available.</V3Muted>}
-          {action.message && <V3Muted role="status">{action.message}</V3Muted>}
-          {(error || action.error) && <V3Error role="alert">{error || action.error}</V3Error>}
+          {progress}
+          {error && <V3Error role="alert">{error}</V3Error>}
           <V3Actions>
             <V3Button type="button" $secondary disabled={locked} onClick={() => editor.step === 'setup'
               ? sheet.current?.close() : setEditor({ ...editor, step: 'setup' })}>{editor.step === 'setup' ? 'Cancel' : 'Back'}</V3Button>

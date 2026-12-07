@@ -195,7 +195,7 @@ export default function V3Treasury({
   operational?: boolean
 }) {
   const [asset, setAsset] = useState('')
-  const [operation, setOperation] = useState<TreasuryOperation>('deposit')
+  const [requestedOperation, setOperation] = useState<TreasuryOperation>('deposit')
   const [amount, setAmount] = useState('')
   const [native, setNative] = useState(false)
   const [failure, setFailure] = useState('')
@@ -208,6 +208,7 @@ export default function V3Treasury({
   const treasuryAddress = treasury?.address
   const selected = studio.supported.find((token) => token.address === asset) ?? studio.supported[0]
   const owner = Boolean(account && treasury && isAddressEqual(account, treasury.owner))
+  const operation = !owner && requestedOperation === 'withdraw' ? 'deposit' : requestedOperation
   const canMove = owner || Boolean(deployment.authority && operational)
   const locked = !canMove || !rightNetwork || action.busy || action.unconfirmed || submitting
   const validNative = selected && isAddressEqual(selected.address, studio.wrappedNative)
@@ -675,7 +676,7 @@ export default function V3Treasury({
           refresh={refresh}
           locked={locked}
           canMove={canMove}
-          operation={!owner && operation === 'withdraw' ? 'deposit' : operation}
+          operation={operation}
           onOperationChange={changeOperation}
           selectedAsset={selected?.address}
           onSelectAsset={selectAsset}
