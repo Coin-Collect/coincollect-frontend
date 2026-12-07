@@ -104,4 +104,4 @@ V3.10 sürüm adayı, V3.7, V3.9 ve V3.10 dağıtımlarını aynı Studio'da se�
 
 ### V3.11.0-rc · Modüler ledger
 
-V3.11; havuz kurulumunu, doğrudan NFT pozisyonlarını ve fonlamayı derleme sırasında sabitlenen üç kütüphaneye taşır. Ledger 15.916 bayttır. V3.10 ile ABI ve tipli storage düzeni karşılaştırılır. Studio, V3.11 kaydında Treasury ve bağlı kütüphanelerin adresleriyle çalışma kodu hash’lerini doğrular. Bu sürüm adayı mevcut yerel dağıtımların, havuzların veya kullanıcı pozisyonlarının yerine geçmez.
+V3.11 havuz kurulumunu, doğrudan NFT pozisyonlarını ve fonlamayı derleme sırasında sabitlenen üç kütüphaneye taşır. Ledger 15.916 bayttır. V3.10 ile ABI ve tipli storage düzeni karşılaştırılır. Studio, V3.11 kaydında Treasury ve bağlı kütüphanelerin adresleriyle çalışma kodu hash’lerini doğrular. Bu sürüm adayı mevcut yerel dağıtımların, havuzların veya kullanıcı pozisyonlarının yerine geçmez.
