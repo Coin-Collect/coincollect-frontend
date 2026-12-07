@@ -105,3 +105,7 @@ V3.10 sürüm adayı, V3.7, V3.9 ve V3.10 dağıtımlarını aynı Studio'da se�
 ### V3.11.0-rc · Modüler ledger
 
 V3.11 havuz kurulumunu, doğrudan NFT pozisyonlarını ve fonlamayı derleme sırasında sabitlenen üç kütüphaneye taşır. Ledger 15.916 bayttır. V3.10 ile ABI ve tipli storage düzeni karşılaştırılır. Studio, V3.11 kaydında Treasury ve bağlı kütüphanelerin adresleriyle çalışma kodu hash’lerini doğrular. Bu sürüm adayı mevcut yerel dağıtımların, havuzların veya kullanıcı pozisyonlarının yerine geçmez.
+
+### V3.12.0-rc · Multi-Operator and signed presentation
+
+V3.12 keeps the single Owner and independent scoped Operator wallets. The release artifact is pinned to contract source `3eecfe7` and the ledger runtime is 17,110 bytes. The protected Studio defaults to the new V3.12 deployment at `0xe1335885f0DDf3303AaE5b07dc3B352DFDc63E5C`. It was attested on chain 31337 in block 416 with runtime hash `0xd16eb75428bf32ca5ddf1beac24f54b86cb1996276e4de59bdf7038b85db7ce7`. The previous three deployments remain in the registry. The public Polygon deployment is pending independent review and release approval. [Final acceptance](../V3.12-FINAL-ACCEPTANCE.md)

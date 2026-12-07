@@ -5,12 +5,11 @@ import { managedNftCollectionAbi } from './abi'
 import { useV3Action, useV3Query, useV3Wallet } from './hooks'
 import { safeArtwork, v3PoolTypeLabels, type V3PoolType, type V3Presentation } from './metadata'
 import {
-  emptyV3PresentationDocument,
-  localPresentationMessage,
+  mergeV3PresentationDocuments,
+  signedPresentationMessage,
   presentationRevision,
   validateV3Presentation,
   validateV3PresentationDocument,
-  v3PresentationUrl,
   withV3Presentation,
   type V3PresentationDocument,
 } from './poolPresentation'
@@ -84,7 +83,7 @@ export default function V3StudioPool({
     const current = pool.presentation
     setDraft(current)
     setUseCustomArtwork(Boolean(current.artwork && !gallery.some(({ src }) => src === current.artwork)))
-    setVersion(presentationRevision(document?.pools.find((row) => row.poolId === poolId.toString())))
+    setVersion(presentationRevision(document?.pools.find((row) => row.poolId === poolId.toString() && (local || row.revision))))
     setPreviewOpen(true)
     setMessage('')
     setError('')
@@ -93,25 +92,12 @@ export default function V3StudioPool({
   const persistPresentation = async (value: V3Presentation, revision: string) => {
     const presentation = validateV3Presentation(value)
     const record = { poolId: poolId.toString(), ...presentation }
-    if (!local) {
-      const exportDocument = { ...emptyV3PresentationDocument(deployment), pools: [record] }
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(exportDocument, null, 2)], { type: 'application/json' }),
-      )
-      const link = window.document.createElement('a')
-      link.href = url
-      link.download = `v3-pool-${deployment.address}-${poolId}-presentation.json`
-      link.click()
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
-      setMessage(`Downloaded. Merge this pool’s entry into ${v3PresentationUrl(deployment).split('/').pop()} to publish it.`)
-      return
-    }
     if (!getWallet || !writeAllowed) throw new Error('Connect the V3 operator wallet to the settlement network.')
     const issuedAt = Date.now()
     const wallet = await getWallet()
     const signature = await wallet.signMessage({
       account,
-      message: localPresentationMessage(deployment, record, revision, issuedAt),
+      message: signedPresentationMessage(deployment, record, revision, issuedAt, account),
     })
     const response = await fetch(v3DeploymentPath('/api/v3/presentation', deployment), {
       method: 'POST',
@@ -123,20 +109,19 @@ export default function V3StudioPool({
       if (response.status === 409) refreshPresentation()
       throw new Error(body.error || 'Presentation could not be saved.')
     }
-    setDocument(validateV3PresentationDocument(body, deployment))
+    const published = validateV3PresentationDocument(body, deployment)
+    setDocument(local ? published : mergeV3PresentationDocuments(document, published))
   }
 
   const save = async () => {
-    if (!draft || busy || (local && (!getWallet || !writeAllowed))) return
+    if (!draft || busy || (!getWallet || !writeAllowed)) return
     setBusy(true)
     setError('')
     setMessage('')
     try {
       await persistPresentation(draft, version)
-      if (local) {
-        setDraft(undefined)
-        setMessage('Presentation saved. The local catalogue uses the updated FarmCard.')
-      }
+      setDraft(undefined)
+      setMessage('Presentation published. The public catalogue will use the updated FarmCard.')
     } catch (failure) {
       setError(describeV3Error(failure))
     } finally {
@@ -185,9 +170,9 @@ export default function V3StudioPool({
       return
     }
     setMessage('')
-    const revision = presentationRevision(document?.pools.find((row) => row.poolId === poolId.toString()))
+    const revision = presentationRevision(document?.pools.find((row) => row.poolId === poolId.toString() && (local || row.revision)))
     await persistPresentation({ ...pool.presentation, poolType }, revision)
-    if (local) setMessage(`Pool type updated to ${v3PoolTypeLabels[poolType]}.`)
+    setMessage(`Pool type updated to ${v3PoolTypeLabels[poolType]}.`)
   }
 
   return (
@@ -231,14 +216,12 @@ export default function V3StudioPool({
             <Preview
               deployment={deployment}
               poolTypeEditor={
-                !busy && (!local || (getWallet && writeAllowed))
+                !busy && getWallet && writeAllowed
                   ? {
-                      action: draft ? 'Apply to draft' : local ? 'Save pool type' : 'Download update',
+                      action: draft ? 'Apply to draft' : 'Publish pool type',
                       help: draft
                         ? undefined
-                        : local
-                        ? 'Confirm the change with your operator wallet. The new badge will appear on the public pool.'
-                        : 'Publish the downloaded presentation entry to update the public pool badge.',
+                        : 'Sign with your connected wallet to update the public pool badge.',
                       save: savePoolType,
                     }
                   : undefined
@@ -263,10 +246,7 @@ export default function V3StudioPool({
             <div>
               <h3>Edit presentation</h3>
               <V3Muted>
-                {local
-                  ? 'A wallet signature saves these changes on the local catalogue.'
-                  : 'Export your changes for the public metadata registry.'}{' '}
-                The pool’s on-chain schedule, NFT rules and reward plan are set at creation.
+                Sign with your connected wallet to publish these changes.
               </V3Muted>
               <form
                 onSubmit={(event) => {
@@ -331,8 +311,8 @@ export default function V3StudioPool({
                   </V3Field>
                 </PresentationFields>
                 <WorkspaceActions>
-                  <V3Button type="submit" disabled={busy || (local && (!getWallet || !writeAllowed))}>
-                    {busy ? 'Waiting for wallet…' : local ? 'Save presentation' : 'Download presentation'}
+                  <V3Button type="submit" disabled={busy || (!getWallet || !writeAllowed)}>
+                    {busy ? 'Publishing…' : local ? 'Save presentation' : 'Publish presentation'}
                   </V3Button>
                   <V3Button
                     type="button"

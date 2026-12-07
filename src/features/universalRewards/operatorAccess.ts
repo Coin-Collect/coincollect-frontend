@@ -11,12 +11,15 @@ export const operatorAccessAbi = parseAbi([
   'function canOperate(address account) view returns (bool)',
   'function operatorPolicy(address operator) view returns (uint64 epoch, uint64 revision, uint64 expiresAt, uint8 mode)',
   'function spending(address operator,address token) view returns (uint256 ceiling,uint256 used,uint256 remaining)',
+  'function collectionRuntimeHash(address collection) view returns (bytes32)',
   'function collectionApproved(address collection) view returns (bool)',
   'function setCollectionApproval(address collection,bytes32 runtimeHash)',
   'function setOperator(address operator,uint8 mode,uint64 expiresAt,(address token,uint256 ceiling)[] budgets)',
   'function revokeOperator(address operator)',
   'function nominateOwner(address nominee)',
   'function acceptOwnership()',
+  'event OperatorAuthorized(address indexed operator,uint8 mode,uint64 expiresAt,uint64 revision)',
+  'event AllowanceSet(address indexed operator,address indexed token,uint256 ceiling,uint64 revision)',
   'event TreasuryCommitted(address indexed operator,address indexed token,address indexed component,uint256 amount)',
 ])
 export const authorityRelationshipAbi = parseAbi([

@@ -736,15 +736,16 @@ function V3StudioWorkspace({
   const loadAccess = useCallback(async () => {
     if (!deployment || !authorityAddress || !account || !studioOwner) return undefined
     const blockNumber = await client.getBlockNumber()
-    const [canOperate, pendingOwner] = await Promise.all([
+    const [canOperate, pendingOwner, policy] = await Promise.all([
       canManageV3(client, deployment, account, studioOwner, blockNumber),
       client.readContract({ address: authorityAddress, abi: operatorAccessAbi, functionName: 'pendingOwner', blockNumber }),
+      client.readContract({ address: authorityAddress, abi: operatorAccessAbi, functionName: 'operatorPolicy', args: [account], blockNumber }),
     ])
-    return { canOperate, nominated: isAddressEqual(account, pendingOwner) }
+    return { canOperate, nominated: isAddressEqual(account, pendingOwner), hasPolicy: policy[1] > 0n }
   }, [account, authorityAddress, client, deployment, studioOwner])
   const access = useV3Query(authorityAddress && account && studioOwner ? `${authorityAddress}:${account}:${studioOwner}` : '', loadAccess, 10_000)
   const allowed = owner || Boolean(authorityAddress && account && access.data?.canOperate)
-  const canViewTeam = owner || Boolean(access.data?.nominated)
+  const canViewTeam = owner || Boolean(access.data?.nominated || access.data?.hasPolicy)
   const refreshAccess = () => { studio.refresh(); access.refresh() }
   const treasuryOwner = Boolean(account && studio.data?.treasury && isAddressEqual(account, studio.data.treasury.owner))
   const fundingSource = draft.fundingSource ?? (studio.data?.treasury ? 'treasury' : 'wallet')
@@ -915,7 +916,7 @@ function V3StudioWorkspace({
             </div>
           </V3Card>
         )}
-        {allowed && deployment && !writeAllowed && (
+        {(allowed || access.data?.nominated) && deployment && chainId !== deployment.chainId && (
           <V3Actions>
             <V3Muted role="status">Switch your wallet to the V3 settlement network.</V3Muted>
             <V3Button type="button" $secondary onClick={() => switchChain({ chainId: deployment.chainId })}>

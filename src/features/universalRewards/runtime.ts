@@ -277,9 +277,13 @@ export async function readV3Access(client: V3Client, deployment: V3Deployment, a
   })
   if (await canManageV3(client, deployment, account, owner, blockNumber)) return true
   const authority = deployment.authority?.access.address
-  return Boolean(authority && isAddressEqual(account, await client.readContract({
-    address: authority, abi: operatorAccessAbi, functionName: 'pendingOwner', blockNumber,
-  })))
+  if (!authority) return false
+  const contract = { address: authority, abi: operatorAccessAbi, blockNumber }
+  const [pendingOwner, policy] = await Promise.all([
+    client.readContract({ ...contract, functionName: 'pendingOwner' }),
+    client.readContract({ ...contract, functionName: 'operatorPolicy', args: [account] }),
+  ])
+  return isAddressEqual(account, pendingOwner) || policy[1] > 0n
 }
 
 async function validateV312Authority(client: V3Client, deployment: V3Deployment, blockNumber?: bigint) {

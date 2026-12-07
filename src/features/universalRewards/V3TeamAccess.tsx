@@ -1,11 +1,11 @@
 import { useCallback, useId, useRef, useState, type FormEvent } from 'react'
 import styled from 'styled-components'
-import { formatUnits, getAddress, isAddress, isAddressEqual, keccak256, zeroAddress, zeroHash, type Address } from 'viem'
+import { formatUnits, getAddress, isAddress, isAddressEqual, keccak256, maxUint256, parseEventLogs, zeroAddress, zeroHash, type Address } from 'viem'
 import { useV3Action, useV3Query } from './hooks'
 import { operatorAccessAbi, operatorCall, readOperatorSpending, type OperatorBudget } from './operatorAccess'
 import type { V3Client, V3Deployment } from './runtime'
 import { parseV3Amount, type V3StudioSnapshot } from './studio'
-import { describeV3Error } from './transactions'
+import { describeV3Error, type readV3Receipt } from './transactions'
 import { V3Actions, V3Button, V3Error, V3Field, V3Muted } from './styles'
 
 const Frame = styled.div`
@@ -63,7 +63,7 @@ const Sheet = styled.dialog`
   color: ${({ theme }) => theme.colors.text};
   overflow: auto;
   overscroll-behavior: contain;
-  &::backdrop { overscroll-behavior: contain; background: rgb(13 8 24 / .58); }
+  &::backdrop { overflow: hidden; overscroll-behavior: contain; background: rgb(13 8 24 / .58); }
   form { display: grid; gap: 16px; }
   h1 { font-size: 1.45rem; margin: 0 0 14px; }
   fieldset { border: 0; padding: 0; display: grid; gap: 10px; }
@@ -96,7 +96,9 @@ const Brief = styled.div`
   dd { margin: 0; }
 `
 
-type Editor = { account?: Address; step: 'setup' | 'review' | 'revoke'; mode: 1 | 2; expires: string; budgets: string[] }
+type Editor = { account?: Address; revision?: bigint; priorMode?: number; step: 'setup' | 'review' | 'revoke'; mode: 1 | 2; expires: string; budgets: string[] }
+type Receipt = Awaited<ReturnType<typeof readV3Receipt>>
+type VerifyAccess = (receipt: Receipt) => Promise<boolean>
 const blank: Editor = { step: 'setup', mode: 1, expires: '', budgets: [] }
 
 function expirationText(expiresAt: bigint) {
@@ -127,13 +129,18 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
   const [address, setAddress] = useState('')
   const [budgets, setBudgets] = useState<{ token: string; amount: string }[]>([])
   const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const [sheetOpen, setSheetOpen] = useState(false)
   const [nominee, setNominee] = useState('')
   const [collection, setCollection] = useState('')
   const [reading, setReading] = useState(false)
   const sheet = useRef<HTMLDialogElement>(null)
-  const pendingVerification = useRef<() => Promise<boolean>>()
+  const pendingVerification = useRef<VerifyAccess>()
+  const confirmedReceipt = useRef<Receipt>()
+  const [verifying, setVerifying] = useState(false)
+  const [needsVerification, setNeedsVerification] = useState(false)
   const title = useId()
-  const locked = !rightNetwork || action.busy || action.unconfirmed || reading
+  const locked = !rightNetwork || action.busy || action.unconfirmed || reading || verifying || needsVerification
   const load = useCallback(async () => {
     if (!access) return undefined
     const block = await client.getBlock({ blockTag: 'latest' })
@@ -152,57 +159,99 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
     return { operators, total, pendingOwner, timestamp: block.timestamp }
   }, [access, client, offset])
   const team = useV3Query(access ? `${access}:team:${offset}` : '', load, 15_000)
+  const activityAccount = owner ? editor.account : account
   const loadActivity = useCallback(async () => {
-    if (!access || !editor.account) return []
+    if (!access || !activityAccount) return []
     const toBlock = await client.getBlockNumber()
     const fromBlock = toBlock > 2_000n ? toBlock - 2_000n : 0n
     const events = await client.getContractEvents({
       address: access, abi: operatorAccessAbi, eventName: 'TreasuryCommitted',
-      args: { operator: editor.account }, fromBlock, toBlock, strict: true,
+      args: { operator: activityAccount }, fromBlock, toBlock, strict: true,
     })
     return events.slice(-5).reverse()
-  }, [access, client, editor.account])
-  const activity = useV3Query(editor.account ? `${access}:${editor.account}:activity` : '', loadActivity)
+  }, [access, client, activityAccount])
+  const activity = useV3Query(activityAccount ? `${access}:${activityAccount}:activity` : '', loadActivity, 15_000)
+  const loadOwnPolicy = useCallback(async () => {
+    if (!access || owner) return undefined
+    const block = await client.getBlock()
+    const contract = { address: access, abi: operatorAccessAbi, blockNumber: block.number }
+    const [[policyEpoch, revision, expiresAt, mode], epoch, active] = await Promise.all([
+      client.readContract({ ...contract, functionName: 'operatorPolicy', args: [account] }),
+      client.readContract({ ...contract, functionName: 'epoch' }),
+      client.readContract({ ...contract, functionName: 'canOperate', args: [account] }),
+    ])
+    if (!revision) return undefined
+    const spending = await Promise.all(studio.supported.map(async (asset) => ({
+      asset, ...await readOperatorSpending(client, deployment, account, asset.address, block.number),
+    })))
+    return { active, mode, expiresAt, revoked: policyEpoch !== epoch || mode === 0, spending }
+  }, [access, account, client, deployment, owner, studio.supported])
+  const own = useV3Query(access && !owner ? `${access}:${account}:own-policy` : '', loadOwnPolicy, 10_000)
 
   if (!access) return null
   const eligible = studio.supported.filter(({ decimals }) => decimals !== null)
-  const confirmAccessChange = async () => {
-    if (pendingVerification.current && !(await pendingVerification.current())) {
-      throw new Error('The transaction confirmed. Refresh to verify the latest access state.')
-    }
+  const finishVerification = () => {
     pendingVerification.current = undefined
+    confirmedReceipt.current = undefined
+    setNeedsVerification(false)
     team.refresh()
     refresh()
     sheet.current?.close()
   }
-  const run = async (mutation: Parameters<typeof operatorCall>[1], verify?: () => Promise<boolean>) => {
-    setError('')
-    pendingVerification.current = verify
+  const confirmAccessChange = async (receipt: Receipt) => {
+    confirmedReceipt.current = receipt
+    setVerifying(true)
     try {
-      if (await action.run(operatorCall(deployment, mutation))) await confirmAccessChange()
+      if (pendingVerification.current && !(await pendingVerification.current(receipt))) {
+        throw new Error('Access changed again after confirmation. Review the current on-chain policy.')
+      }
+      finishVerification()
+      setMessage('Access change verified on-chain.')
     } catch (failure) {
+      setNeedsVerification(true)
       setError(describeV3Error(failure))
+    } finally {
+      setVerifying(false)
     }
+  }
+  const run = async (mutation: Parameters<typeof operatorCall>[1], verify?: VerifyAccess) => {
+    setError('')
+    setMessage('')
+    pendingVerification.current = verify
+    const receipt = await action.run(operatorCall(deployment, mutation))
+    if (receipt) await confirmAccessChange(receipt)
   }
   const recheck = async () => {
     setError('')
-    try {
-      if (await action.recheck()) await confirmAccessChange()
-    } catch (failure) {
-      setError(describeV3Error(failure))
-    }
+    const receipt = confirmedReceipt.current ?? await action.recheck()
+    if (receipt) await confirmAccessChange(receipt)
   }
   const progress = (
     <>
-      {action.message && <V3Muted role="status">{action.message}</V3Muted>}
-      {action.unconfirmed && (
-        <V3Button type="button" $secondary disabled={action.busy} onClick={() => void recheck()}>
-          Check confirmation
-        </V3Button>
+      {(message || verifying || action.message) && <V3Muted role="status">
+        {message || (verifying ? 'Verifying access on-chain…' : needsVerification ? 'Transaction mined. Access still needs verification.' : action.message)}
+      </V3Muted>}
+      {(action.unconfirmed || needsVerification) && (
+        <V3Actions>
+          <V3Button type="button" $secondary disabled={action.busy || verifying} onClick={() => void recheck()}>
+            Check confirmation
+          </V3Button>
+          {needsVerification && <V3Button type="button" $secondary disabled={verifying} onClick={finishVerification}>Close and refresh</V3Button>}
+        </V3Actions>
       )}
       {action.error && <V3Error role="alert">{action.error}</V3Error>}
     </>
   )
+  const verifyOwner = async (functionName: 'owner' | 'pendingOwner', expected: Address) =>
+    isAddressEqual(await client.readContract({ address: access, abi: operatorAccessAbi, functionName }), expected)
+  const setCollectionApproval = (target: Address, runtimeHash: `0x${string}`) => run({
+    functionName: 'setCollectionApproval', args: [target, runtimeHash],
+  }, async () => (await client.readContract({
+    address: access, abi: operatorAccessAbi, functionName: 'collectionRuntimeHash', args: [target],
+  })) === runtimeHash)
+  const nominate = (target: Address) => run({
+    functionName: 'nominateOwner', args: [target],
+  }, () => verifyOwner('pendingOwner', target))
   const open = async (operator?: NonNullable<typeof team.data>['operators'][number]) => {
     if (!owner || locked) return
     setError('')
@@ -214,6 +263,8 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
       setEditor({
         ...blank,
         account: operator?.account,
+        revision: operator?.revision,
+        priorMode: operator?.mode,
         mode: operator?.mode === 2 ? 2 : 1,
         expires: operator?.expiresAt && operator.expiresAt > (team.data?.timestamp ?? 0n)
           ? localExpiration(operator.expiresAt) : '',
@@ -224,6 +275,7 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
       setBudgets(saved.filter(({ ceiling }) => ceiling > 0n)
         .map(({ asset, ceiling }) => ({ token: asset.address, amount: formatUnits(ceiling, asset.decimals!) })))
       sheet.current?.showModal()
+      setSheetOpen(Boolean(sheet.current?.open))
     } catch (failure) {
       setError(describeV3Error(failure))
     } finally {
@@ -261,20 +313,47 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
         return
       }
       const { operator, expiresAt, selected } = parse()
+      const [policyBefore, activeBefore] = await Promise.all([
+        client.readContract({ address: access, abi: operatorAccessAbi, functionName: 'operatorPolicy', args: [operator] }),
+        client.readContract({ address: access, abi: operatorAccessAbi, functionName: 'canOperate', args: [operator] }),
+      ])
       if (editor.step === 'setup') {
-        const active = await client.readContract({
-          address: access, abi: operatorAccessAbi, functionName: 'canOperate', args: [operator],
-        })
-        if (!editor.account && active) throw new Error('This wallet already has access. Open its row to edit the policy.')
-        setEditor({ ...editor, step: 'review' })
+        if (!editor.account && activeBefore) throw new Error('This wallet already has access. Open its row to edit the policy.')
+        if (editor.account && (policyBefore[1] !== editor.revision || (editor.priorMode && policyBefore[3] !== editor.priorMode))) {
+          throw new Error('This policy changed. Reopen the editor.')
+        }
+        setEditor({ ...editor, step: 'review', revision: policyBefore[1], priorMode: policyBefore[3] })
         return
       }
-      await run({ functionName: 'setOperator', args: [operator, editor.mode, expiresAt, selected] }, async () => {
-        const [policy, active] = await Promise.all([
-          client.readContract({ address: access, abi: operatorAccessAbi, functionName: 'operatorPolicy', args: [operator] }),
-          client.readContract({ address: access, abi: operatorAccessAbi, functionName: 'canOperate', args: [operator] }),
+      if (policyBefore[1] !== editor.revision || policyBefore[3] !== editor.priorMode) {
+        throw new Error('This policy changed. Reopen the editor.')
+      }
+      const expected = new Map(selected.map(({ token, ceiling }) => [token, ceiling]))
+      await run({ functionName: 'setOperator', args: [operator, editor.mode, expiresAt, selected] }, async (receipt) => {
+        const logs = receipt.logs.filter((log) => isAddressEqual(log.address, access))
+        const [authorization] = parseEventLogs({ abi: operatorAccessAbi, eventName: 'OperatorAuthorized', logs })
+        const limits = parseEventLogs({ abi: operatorAccessAbi, eventName: 'AllowanceSet', logs })
+        const revision = policyBefore[1] + 1n
+        if (!authorization || !isAddressEqual(authorization.args.operator, operator) ||
+          authorization.args.revision !== revision || authorization.args.mode !== editor.mode ||
+          authorization.args.expiresAt !== expiresAt || limits.length !== expected.size ||
+          limits.some(({ args }) => !isAddressEqual(args.operator, operator) || args.revision !== revision ||
+            args.ceiling !== expected.get(getAddress(args.token)))) return false
+
+        const blockNumber = await client.getBlockNumber({ cacheTime: 0 })
+        const contract = { address: access, abi: operatorAccessAbi, blockNumber }
+        const [policy, active, ...spending] = await Promise.all([
+          client.readContract({ ...contract, functionName: 'operatorPolicy', args: [operator] }),
+          client.readContract({ ...contract, functionName: 'canOperate', args: [operator] }),
+          ...studio.supported.map(async ({ address: token }) => ({
+            token, ...await readOperatorSpending(client, deployment, operator, token, blockNumber),
+          })),
         ])
-        return active && policy[2] === expiresAt && policy[3] === editor.mode
+        return active && policy[1] === revision && policy[2] === expiresAt && policy[3] === editor.mode &&
+          spending.every(({ token, ceiling, used, remaining }) => {
+            const limit = editor.mode === 2 ? maxUint256 : expected.get(token) ?? 0n
+            return ceiling === limit && remaining === (editor.mode === 2 ? maxUint256 : used < limit ? limit - used : 0n)
+          })
       })
     } catch (failure) {
       setError(describeV3Error(failure))
@@ -289,11 +368,32 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
           <V3Muted>Pending owner · <code>{team.data.pendingOwner}</code></V3Muted>
         )}
         {team.data?.pendingOwner && isAddressEqual(team.data.pendingOwner, account) && (
-          <V3Button type="button" disabled={locked} onClick={() => run({ functionName: 'acceptOwnership', args: [] })}>
+          <V3Button type="button" disabled={locked} onClick={() => run({ functionName: 'acceptOwnership', args: [] }, () => verifyOwner('owner', account))}>
             Accept ownership
           </V3Button>
         )}
       </Panel>
+      {!owner && own.data && (
+        <Panel aria-label="Your operator access">
+          <OwnerIdentity><strong>{own.data.active ? 'Operator · Active' : own.data.revoked ? 'Operator · Inactive' : 'Operator · Expired'}</strong><code>{account}</code></OwnerIdentity>
+          <V3Muted>{own.data.mode === 2 ? 'Unlimited budget' : own.data.mode === 1 ? 'Limited budget' : 'Access revoked'} · {expirationText(own.data.expiresAt)}</V3Muted>
+          {own.data.spending.filter(({ ceiling, used }) => used > 0n || (ceiling > 0n && ceiling !== maxUint256)).map(({ asset, ceiling, used, remaining }) => {
+            const display = (value: bigint) => asset.decimals === null ? value.toString() : formatUnits(value, asset.decimals)
+            return <Member key={asset.address}><div><strong>{asset.symbol}</strong><V3Muted>
+              {display(used)} used · {remaining === maxUint256 ? 'Unlimited' : `${display(remaining)} remaining`}
+              {ceiling !== maxUint256 && ` · ${display(ceiling)} limit`}
+            </V3Muted></div></Member>
+          })}
+          {!!activity.data?.length && <><h2>Recent Treasury activity</h2>{activity.data.map((log) => {
+            const token = eligible.find(({ address: tokenAddress }) => isAddressEqual(tokenAddress, log.args.token))
+            return <V3Muted key={`${log.transactionHash}:${log.logIndex}`}>
+              {token?.decimals != null ? formatUnits(log.args.amount, token.decimals) : log.args.amount.toString()} {token?.symbol ?? 'base units'} committed · block {log.blockNumber.toString()}
+            </V3Muted>
+          })}</>}
+          {activity.error && <V3Muted role="status">Recent Treasury activity is temporarily unavailable.</V3Muted>}
+        </Panel>
+      )}
+      {!owner && own.error && <V3Error role="alert">{own.error}</V3Error>}
       {owner && (
         <>
           <Panel>
@@ -331,13 +431,13 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
                     const target = getAddress(collection)
                     const code = await client.getCode({ address: target })
                     if (!code) throw new Error('This address has no deployed code.')
-                    await run({ functionName: 'setCollectionApproval', args: [target, keccak256(code)] })
+                    await setCollectionApproval(target, keccak256(code))
                   } catch (failure) {
                     setError(describeV3Error(failure))
                   }
                 }}>Approve runtime</V3Button>
                 <V3Button type="button" $secondary disabled={locked || !isAddress(collection)}
-                  onClick={() => run({ functionName: 'setCollectionApproval', args: [getAddress(collection), zeroHash] })}>
+                  onClick={() => setCollectionApproval(getAddress(collection), zeroHash)}>
                   Remove approval
                 </V3Button>
               </V3Actions>
@@ -348,19 +448,19 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
               <V3Field>Incoming owner<input value={nominee} onChange={(event) => setNominee(event.target.value)} /></V3Field>
               <V3Actions>
                 <V3Button type="button" $secondary disabled={locked || !isAddress(nominee)}
-                  onClick={() => run({ functionName: 'nominateOwner', args: [getAddress(nominee)] })}>Nominate owner</V3Button>
+                  onClick={() => nominate(getAddress(nominee))}>Nominate owner</V3Button>
                 {team.data?.pendingOwner && !isAddressEqual(team.data.pendingOwner, zeroAddress) && (
                   <V3Button type="button" $secondary disabled={locked}
-                    onClick={() => run({ functionName: 'nominateOwner', args: [zeroAddress] })}>Cancel nomination</V3Button>
+                    onClick={() => nominate(zeroAddress)}>Cancel nomination</V3Button>
                 )}
               </V3Actions>
             </details>
           </Panel>
         </>
       )}
-      {progress}
-      {error && <V3Error role="alert">{error}</V3Error>}
-      <Sheet ref={sheet} aria-labelledby={title} onCancel={(event) => { if (locked) event.preventDefault() }}>
+      {!sheetOpen && progress}
+      {!sheetOpen && error && <V3Error role="alert">{error}</V3Error>}
+      <Sheet ref={sheet} aria-labelledby={title} onClose={() => setSheetOpen(false)} onCancel={(event) => { if (locked) event.preventDefault() }}>
         <h1 id={title}>{editor.step === 'revoke' ? 'Revoke operator access' : editor.account ? 'Manage operator' : 'Add operator'}</h1>
         <form onSubmit={submit}>
           {editor.step === 'setup' ? (
@@ -421,10 +521,10 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
           <V3Actions>
             <V3Button type="button" $secondary disabled={locked} onClick={() => editor.step === 'setup'
               ? sheet.current?.close() : setEditor({ ...editor, step: 'setup' })}>{editor.step === 'setup' ? 'Cancel' : 'Back'}</V3Button>
-            {editor.account && editor.step === 'setup' && (
+            {editor.account && editor.priorMode && editor.step === 'setup' ? (
               <V3Button type="button" $secondary disabled={locked}
                 onClick={() => setEditor({ ...editor, step: 'revoke' })}>Revoke access</V3Button>
-            )}
+            ) : null}
             <V3Button type="submit" disabled={locked}>
               {editor.step === 'review' ? editor.account ? 'Save policy' : 'Authorize operator' : editor.step === 'revoke' ? 'Confirm revocation' : 'Review access'}
             </V3Button>

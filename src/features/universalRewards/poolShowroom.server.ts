@@ -1,10 +1,9 @@
 import { createPublicClient, http } from 'viem'
-import { isLocalForkMode } from 'config/localFork'
 import { polygonReadRpcUrls } from 'config/polygonReadRpc'
 import { universalRewardsAbi } from './abi'
 import { decodeV3Presentation } from './metadata'
-import { loadV3PresentationDocument, withV3Presentation } from './poolPresentation'
-import { readLocalV3PresentationDocument } from './poolPresentation.server'
+import { withV3Presentation } from './poolPresentation'
+import { readPublicV3Presentation } from './poolPresentation.server'
 import { poolShowroomArtwork, poolShowroomData, type V3PoolShowroomData, type V3PoolTeaser } from './poolShowroom'
 import { poolTiming } from './presentation'
 import { readV3Pool } from './reader'
@@ -14,11 +13,7 @@ export async function readV3PoolShowroom(
   deployment: V3Deployment,
   poolId: bigint,
 ): Promise<{ pool: V3PoolShowroomData; related: V3PoolTeaser[] } | undefined> {
-  const document = Promise.resolve()
-    .then(() =>
-      isLocalForkMode ? readLocalV3PresentationDocument(deployment) : loadV3PresentationDocument(deployment),
-    )
-    .catch(() => undefined)
+  const document = readPublicV3Presentation(deployment).catch(() => undefined)
   let lastFailure: unknown
 
   for (const url of polygonReadRpcUrls()) {

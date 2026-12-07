@@ -1,5 +1,5 @@
 import { getLocalForkStorageKey } from 'config/localFork'
-import { keccak256, stringToHex } from 'viem'
+import { keccak256, stringToHex, type Address, type Hex } from 'viem'
 import { isV3PoolType, safeArtwork, type V3Presentation } from './metadata'
 import { v3DeploymentPath, type V3Deployment } from './runtime'
 import { UINT256_MAX } from './units'
@@ -15,6 +15,7 @@ export const MAX_PRESENTATION_POOLS = 1000
 
 export interface V3PresentationRecord extends V3Presentation {
   poolId: string
+  revision?: Hex
 }
 
 export interface V3PresentationDocument {
@@ -67,13 +68,16 @@ export function validateV3PresentationDocument(value: unknown, deployment: V3Dep
   const pools = document.pools.map((row) => {
     if (!parseV3PoolId(row?.poolId) || ids.has(row.poolId)) throw new Error('Invalid or duplicate V3 pool ID.')
     ids.add(row.poolId)
-    return { poolId: row.poolId, ...validateV3Presentation(row) }
+    if (row.revision !== undefined && !/^0x[0-9a-f]{64}$/.test(row.revision)) {
+      throw new Error('Invalid V3 presentation revision.')
+    }
+    return { poolId: row.poolId, ...validateV3Presentation(row), ...(row.revision && { revision: row.revision }) }
   })
   return { ...expected, pools }
 }
 
 export function presentationRevision(record?: V3PresentationRecord) {
-  return record ? keccak256(stringToHex(JSON.stringify(record))) : 'initial'
+  return record?.revision ?? (record ? keccak256(stringToHex(JSON.stringify(record))) : 'initial')
 }
 
 export function localPresentationScope(deployment: V3Deployment) {
@@ -99,6 +103,39 @@ export function localPresentationMessage(
   ].join('\n')
 }
 
+export function signedPresentationMessage(
+  deployment: V3Deployment,
+  record: V3PresentationRecord,
+  revision: string,
+  issuedAt: number,
+  signer: Address,
+) {
+  if (deployment.chainId === 31337) return localPresentationMessage(deployment, record, revision, issuedAt)
+  return [
+    'CoinCollect Pool Studio — publish public pool presentation',
+    `Signer: ${signer.toLowerCase()}`,
+    `Chain ID: ${deployment.chainId}`,
+    `Ledger: ${deployment.address.toLowerCase()}`,
+    `Ledger runtime: ${deployment.runtimeHash.toLowerCase()}`,
+    `Pool: #${record.poolId}`,
+    `Previous version: ${revision}`,
+    `Issued at (ms): ${issuedAt}`,
+    `Name: ${JSON.stringify(record.name)}`,
+    `Description: ${JSON.stringify(record.description)}`,
+    `Artwork: ${JSON.stringify(record.artwork ?? '')}`,
+    `Pool type: ${JSON.stringify(record.poolType ?? '')}`,
+  ].join('\n')
+}
+
+export function mergeV3PresentationDocuments(
+  legacy: V3PresentationDocument | undefined,
+  published: V3PresentationDocument,
+): V3PresentationDocument {
+  const pools = new Map<string, V3PresentationRecord>(legacy?.pools.map((row) => [row.poolId, { ...row, revision: undefined }]))
+  for (const row of published.pools) pools.set(row.poolId, row)
+  return { ...published, pools: [...pools.values()] }
+}
+
 export function withV3Presentation<T extends { poolId: bigint; presentation: V3Presentation }>(
   pool: T,
   document?: V3PresentationDocument,
@@ -118,6 +155,30 @@ export function withV3Presentation<T extends { poolId: bigint; presentation: V3P
     : pool
 }
 
+async function fetchPresentation(url: string, deployment: V3Deployment) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 3000)
+  try {
+    const response = await fetch(url, { cache: 'no-cache', signal: controller.signal })
+    if (!response.ok || Number(response.headers.get('content-length') ?? 0) > MAX_PRESENTATION_BYTES) return undefined
+    const body = await response.text()
+    if (new TextEncoder().encode(body).byteLength > MAX_PRESENTATION_BYTES) return undefined
+    return validateV3PresentationDocument(JSON.parse(body), deployment)
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function loadLegacyV3Presentation(deployment: V3Deployment) {
+  for (const url of new Set([v3PresentationUrl(deployment), V3_PRESENTATION_URL])) {
+    const document = await fetchPresentation(url, deployment)
+    if (document) return document
+  }
+  return undefined
+}
+
 let cache: { key: string; until: number; document: V3PresentationDocument } | undefined
 let pending: { key: string; request: Promise<V3PresentationDocument | undefined> } | undefined
 
@@ -127,27 +188,11 @@ export async function loadV3PresentationDocument(deployment: V3Deployment, force
   if (!force && cache?.key === key && Date.now() < cache.until) return cache.document
   if (!force && pending?.key === key) return pending.request
   const request = (async () => {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 3000)
-    try {
-      const urls = local
-        ? [v3DeploymentPath('/api/v3/presentation', deployment)]
-        : new Set([v3PresentationUrl(deployment), V3_PRESENTATION_URL])
-      for (const url of urls) {
-        const response = await fetch(url, { cache: 'no-cache', signal: controller.signal })
-        if (!response.ok || Number(response.headers.get('content-length') ?? 0) > MAX_PRESENTATION_BYTES) continue
-        const body = await response.text()
-        if (new TextEncoder().encode(body).byteLength > MAX_PRESENTATION_BYTES) continue
-        const document = validateV3PresentationDocument(JSON.parse(body), deployment)
-        cache = { key, until: Date.now() + (local ? 2000 : 300_000), document }
-        return document
-      }
-      return undefined
-    } catch {
-      return undefined
-    } finally {
-      clearTimeout(timer)
-    }
+    const published = fetchPresentation(v3DeploymentPath('/api/v3/presentation', deployment), deployment)
+    const [document, legacy] = await Promise.all([published, local ? undefined : loadLegacyV3Presentation(deployment)])
+    const merged = document ? mergeV3PresentationDocuments(legacy, document) : legacy
+    if (merged) cache = { key, until: Date.now() + (local ? 2_000 : 15_000), document: merged }
+    return merged
   })()
   pending = { key, request }
   try {

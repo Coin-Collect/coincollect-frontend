@@ -859,7 +859,7 @@ async function testBrowser() {
         'Studio acceptance pool updated',
     )
     await click('button', 'Save presentation')
-    await has('Presentation saved. The local catalogue uses the updated FarmCard.')
+    await has('Presentation published. The public catalogue will use the updated FarmCard.')
     assert.equal(await rpc('eth_blockNumber'), blockBeforeEdit, 'A presentation change must not send a transaction')
     await click('a', 'View public pool')
     await has('Studio acceptance pool updated')
@@ -1593,6 +1593,18 @@ async function testBrowser() {
       await click('button', 'Create pool and reserve rewards')
       await has('Manage pool #' + limitedPoolId)
       assert.equal((await accessRead('spending', [fixture.team.limited, fixture.token]))[2], parseEther('0.1'))
+      await click('button', 'Edit presentation')
+      await field('presentation-name', 'Operator published this pool')
+      await click('button', 'Save presentation')
+      await has('Presentation published')
+      await visit('/nftpools/v3/' + limitedPoolId + '?deployment=v3.12', fixture.team.limited)
+      await has('Operator published this pool')
+      await openStudio(fixture.team.limited)
+      await click('button', 'Team & Access')
+      await has('Operator · Active')
+      await has('0.025 used · 0.1 remaining')
+      assert.equal(await evalPage(() => [...document.querySelectorAll('button')].some((button) =>
+        button.textContent.trim() === 'Add operator')), false)
       await openStudio(fixture.team.unlimited)
       await has('Connected as Operator')
       const unlimitedPoolId = (await readBatchPool('poolCount')) + 1n

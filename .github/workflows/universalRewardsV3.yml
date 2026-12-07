@@ -21,6 +21,14 @@ permissions:
 jobs:
   v3-frontend:
     runs-on: ubuntu-latest
+    services:
+      presentation_redis:
+        image: redis:7.4-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 3s
+          --health-timeout 2s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -41,7 +49,10 @@ jobs:
           path: ${{ runner.temp }}/coincollect-yarn-audit.jsonl
           if-no-files-found: error
       - run: yarn typecheck:v3
-      - run: yarn test --runInBand --silent src/features/universalRewards src/features/nftPoolManager src/state/nftFarms
+      - name: Test Universal Rewards and signed presentation with Redis compare-and-set
+        env:
+          COINCOLLECT_TEST_PRESENTATION_REDIS: ${{ job.services.presentation_redis.id }}
+        run: yarn test --runInBand --silent src/features/universalRewards src/features/nftPoolManager src/state/nftFarms
       - run: yarn typecheck
         if: ${{ !cancelled() }}
       - run: yarn typecheck:workspaces

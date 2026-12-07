@@ -53,13 +53,21 @@ function readStudioDeploymentOverride(env = process.env) {
     !/^0x[\da-f]{64}$/i.test(deployment?.runtimeHash)
   ) throw new Error(`Invalid protected Studio deployment in ${deploymentPath}.`)
 
+  const historical = config.checkpoint.hash === protectedDeployments.checkpointHash
+    ? protectedDeployments.deployments
+    : []
+  const current = deployment.record
+  if (current && (current.chainId !== config.chainId || current.address !== deployment.address ||
+    current.runtimeHash !== deployment.runtimeHash || current.id !== 'v3.12' || !current.authority || !historical.length)) {
+    throw new Error('The V3.12 Studio entry does not match the protected chain or selected ledger.')
+  }
+  const deployments = current ? [current, ...historical] : historical
   return {
     NEXT_PUBLIC_V3_LEDGER_ADDRESS: deployment.address,
     NEXT_PUBLIC_V3_LEDGER_CODE_HASH: deployment.runtimeHash,
-    ...(config.checkpoint.hash === protectedDeployments.checkpointHash &&
-      protectedDeployments.deployments.some(({ address, runtimeHash }) =>
-        address.toLowerCase() === deployment.address.toLowerCase() && runtimeHash === deployment.runtimeHash) && {
-      NEXT_PUBLIC_V3_DEPLOYMENT_REGISTRY: JSON.stringify(protectedDeployments.deployments),
+    ...(deployments.some(({ address, runtimeHash }) =>
+      address.toLowerCase() === deployment.address.toLowerCase() && runtimeHash === deployment.runtimeHash) && {
+      NEXT_PUBLIC_V3_DEPLOYMENT_REGISTRY: JSON.stringify(deployments),
     }),
   }
 }
