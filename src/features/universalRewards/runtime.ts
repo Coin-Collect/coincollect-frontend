@@ -16,6 +16,12 @@ import {
 import { getLocalForkRpcUrl, getPolygonRuntimeChainId, isLocalForkMode } from 'config/localFork'
 import { treasuryVaultAbi, universalRewardsAbi } from './abi'
 import { positionBatchAbi } from './positionBatch'
+import linksV311 from './linksV311.json'
+
+const ledgerV311 = 'UniversalRewardsV311'
+type RuntimeIdentity = { readonly address: Address; readonly runtimeHash: Hex }
+const v311LibraryNames = Object.keys(linksV311).filter((name) => name !== ledgerV311)
+const isV311 = (id?: string) => /^v3\.11(?:\.|$)/.test(id ?? '')
 
 export interface V3Deployment {
   readonly address: Address
@@ -23,7 +29,8 @@ export interface V3Deployment {
   readonly chainId: number
   readonly id?: string
   readonly primary?: boolean
-  readonly treasury?: { readonly address: Address; readonly runtimeHash: Hex }
+  readonly treasury?: RuntimeIdentity
+  readonly libraries?: Readonly<Record<string, RuntimeIdentity>>
 }
 
 export function parseV3DeploymentRegistry(
@@ -39,7 +46,7 @@ export function parseV3DeploymentRegistry(
   const addresses = new Set<string>()
   const vaults = new Set<string>()
   const entries = records.map((record) => {
-    const { id, chainId, address, runtimeHash, treasury } = record ?? {}
+    const { id, chainId, address, runtimeHash, treasury, libraries } = record ?? {}
     if (
       typeof id !== 'string' || !/^v3\.[0-9]{1,3}(\.[0-9]{1,3})?$/.test(id) ||
       chainId !== primary.chainId ||
@@ -60,13 +67,34 @@ export function parseV3DeploymentRegistry(
     if (isPrimary && runtimeHash.toLowerCase() !== primary.runtimeHash.toLowerCase()) {
       throw new Error('V3 default ledger hash does not match its registry entry.')
     }
-    return { id, chainId, address: ledger, runtimeHash, primary: isPrimary, treasury: {
-      address: vault,
-      runtimeHash: treasury.runtimeHash,
-    } } satisfies V3Deployment
+    const libraryIdentities = isV311(id) ? parseV311Libraries(libraries, ledger, vault) : undefined
+    return {
+      id, chainId, address: ledger, runtimeHash, primary: isPrimary,
+      treasury: { address: vault, runtimeHash: treasury.runtimeHash },
+      ...(libraryIdentities && { libraries: libraryIdentities }),
+    } satisfies V3Deployment
   })
   if (!entries.some(({ primary: isPrimary }) => isPrimary)) throw new Error('V3 default ledger is missing from the registry.')
   return entries
+}
+
+function parseV311Libraries(libraries: unknown, ledger: Address, vault: Address) {
+  if (!libraries || typeof libraries !== 'object' || Object.keys(libraries).length !== v311LibraryNames.length) {
+    throw new Error('V3.11 requires the complete linked library registry.')
+  }
+  const records = libraries as Record<string, Partial<RuntimeIdentity> | undefined>
+  const used = new Set([ledger, vault])
+  return Object.fromEntries(v311LibraryNames.map((name) => {
+    const record = records[name]
+    if (!record?.address || !isAddress(record.address) || isAddressEqual(record.address, zeroAddress)
+      || !isHex(record.runtimeHash) || record.runtimeHash.length !== 66) {
+      throw new Error('Invalid V3.11 linked library identity.')
+    }
+    const address = getAddress(record.address)
+    if (used.has(address)) throw new Error('Duplicate V3.11 linked library address.')
+    used.add(address)
+    return [name, { address, runtimeHash: record.runtimeHash }]
+  }))
 }
 
 export function getV3Deployments(): V3Deployment[] {
@@ -155,10 +183,34 @@ export async function readV3BatchLimit(client: V3Client, deployment: V3Deploymen
   }
 }
 
+async function validateV311Links(client: V3Client, deployment: V3Deployment, ledgerCode: Hex, blockNumber?: bigint) {
+  const { libraries } = deployment
+  if (!libraries) throw new Error('V3.11 linked library identities are missing.')
+  const runtimes = Object.fromEntries(await Promise.all(v311LibraryNames.map(async (name) => {
+    const library = libraries[name]
+    const code = library && await client.getCode({ address: library.address, blockNumber })
+    if (!code || keccak256(code).toLowerCase() !== library.runtimeHash.toLowerCase()) {
+      throw new Error(`Unable to verify the V3.11 linked library ${name}.`)
+    }
+    return [name, code.toLowerCase()]
+  })))
+  runtimes[ledgerV311] = ledgerCode.toLowerCase()
+  for (const [name, links] of Object.entries(linksV311)) {
+    for (const [target, offsets] of Object.entries(links) as [string, number[]][]) {
+      const hexAddress = libraries[target].address.toLowerCase().slice(2)
+      if (offsets.some((offset) => runtimes[name].slice(2 + offset * 2, 42 + offset * 2) !== hexAddress)) {
+        throw new Error(`V3.11 linked address mismatch for ${name} and ${target}.`)
+      }
+    }
+  }
+}
+
 export async function validateV3Deployment(client: V3Client, deployment: V3Deployment, blockNumber?: bigint) {
+  const modular = isV311(deployment.id)
+  const height = modular && blockNumber === undefined ? await client.getBlockNumber() : blockNumber
   const [actualChain, code] = await Promise.all([
     client.getChainId(),
-    client.getCode({ address: deployment.address, blockNumber }),
+    client.getCode({ address: deployment.address, blockNumber: height }),
   ])
   if (
     actualChain !== deployment.chainId ||
@@ -167,12 +219,13 @@ export async function validateV3Deployment(client: V3Client, deployment: V3Deplo
   ) {
     throw new Error('The V3 deployment could not be verified on the selected chain.')
   }
+  if (modular) await validateV311Links(client, deployment, code, height)
   const { treasury } = deployment
   if (!treasury) return
   const [vault, vaultCode, vaultLedger] = await Promise.all([
-    client.readContract({ address: deployment.address, abi: universalRewardsAbi, functionName: 'treasuryVault', blockNumber }),
-    client.getCode({ address: treasury.address, blockNumber }),
-    client.readContract({ address: treasury.address, abi: treasuryVaultAbi, functionName: 'ledger', blockNumber }),
+    client.readContract({ address: deployment.address, abi: universalRewardsAbi, functionName: 'treasuryVault', blockNumber: height }),
+    client.getCode({ address: treasury.address, blockNumber: height }),
+    client.readContract({ address: treasury.address, abi: treasuryVaultAbi, functionName: 'ledger', blockNumber: height }),
   ])
   if (
     !isAddressEqual(vault, treasury.address) || !isAddressEqual(vaultLedger, deployment.address) ||

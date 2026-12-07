@@ -688,7 +688,8 @@ async function testBrowser() {
     await viewport(1280, 900)
     await openStudio()
     if (fixture.registry) {
-      await field('deployment', 'v3.6.1')
+      const legacyId = fixture.registry[1].id
+      await field('deployment', legacyId)
       await has('Legacy ledger pool #1')
       await click('button', 'Treasury')
       await has('Central Treasury')
@@ -697,10 +698,10 @@ async function testBrowser() {
       await has('Manage pool #1')
       await click('a', 'View public pool')
       await has('Legacy ledger pool #1')
-      assert.ok(await evalPage(() => location.search === '?deployment=v3.6.1'))
+      assert.ok(await evalPage((expected) => location.search === expected, '?deployment=' + legacyId))
       assert.equal((await fetch(base + '/nftpools/v3/1?deployment=unknown')).status, 404)
       await openStudio()
-      console.log('PASS registry isolates legacy and V3.10 pools with overlapping IDs and separate Treasuries')
+      console.log(`PASS registry isolates legacy and V${fixture.version} pools with overlapping IDs and separate Treasuries`)
     }
     await wait('verified existing pool in Studio', () =>
       Boolean(document.querySelector('[aria-label="Manage V3 Browser Fixture"]')),
@@ -948,11 +949,11 @@ async function testBrowser() {
       ])
     const beforeHarvest = await rpc('eth_blockNumber')
     await click('article button', 'Harvest')
-    await has(fixture.version === '3.10' ? 'Confirmed on the settlement network.' : '3 of 3 transactions confirmed on the settlement network.')
+    await has(['3.10', '3.11'].includes(fixture.version) ? 'Confirmed on the settlement network.' : '3 of 3 transactions confirmed on the settlement network.')
     assert.equal(await evalPage(() => document.querySelector('dialog[open]') === null), true)
     const harvestClaims = await claimsSince(beforeHarvest)
     assert.deepEqual(harvestClaims.map(({ topics }) => topics[2]).sort(), [...keys].sort())
-    assert.equal(new Set(harvestClaims.map(({ transactionHash }) => transactionHash)).size, fixture.version === '3.10' ? 1 : 3)
+    assert.equal(new Set(harvestClaims.map(({ transactionHash }) => transactionHash)).size, ['3.10', '3.11'].includes(fixture.version) ? 1 : 3)
     assert.equal(await readBatchPool('walletsNftCount', [batchId, fixture.participant]), 3n)
     await rpc('evm_increaseTime', [180])
     await rpc('evm_mine')
@@ -962,11 +963,11 @@ async function testBrowser() {
     await selectNft(batchIds[2])
     await has('2 NFTs selected')
     await click('dialog button', 'Unstake & Harvest')
-    await has(fixture.version === '3.10' ? 'Confirmed on the settlement network.' : '2 of 2 transactions confirmed on the settlement network.')
+    await has(['3.10', '3.11'].includes(fixture.version) ? 'Confirmed on the settlement network.' : '2 of 2 transactions confirmed on the settlement network.')
     await wait('selective Unstake dialog closes', () => document.querySelector('dialog[open]') === null)
     const exitClaims = await claimsSince(beforeExit)
     assert.deepEqual(exitClaims.map(({ topics }) => topics[2]).sort(), [keys[0], keys[2]].sort())
-    assert.equal(new Set(exitClaims.map(({ transactionHash }) => transactionHash)).size, fixture.version === '3.10' ? 1 : 2)
+    assert.equal(new Set(exitClaims.map(({ transactionHash }) => transactionHash)).size, ['3.10', '3.11'].includes(fixture.version) ? 1 : 2)
     const seats = await Promise.all(keys.map((key) => readBatchPool('positionState', [batchId, key])))
     assert.equal(seats[0].seatOwner, '0x' + '0'.repeat(40))
     assert.equal(seats[1].seatOwner.toLowerCase(), fixture.participant.toLowerCase())
@@ -1275,7 +1276,7 @@ async function testBrowser() {
       const balanceBefore = await tokenBalance(fixture.operator)
       const nonceBefore = BigInt(await rpc('eth_getTransactionCount', [fixture.operator, 'latest']))
       await click('article button', 'Harvest')
-      const atomic = fixture.version === '3.10'
+      const atomic = ['3.10', '3.11'].includes(fixture.version)
       await has(atomic ? 'Confirmed on the settlement network.' : '2 of 2 transactions confirmed on the settlement network.')
       assert.ok((await tokenBalance(fixture.operator)) > balanceBefore)
       assert.equal(BigInt(await rpc('eth_getTransactionCount', [fixture.operator, 'latest'])) - nonceBefore, atomic ? 1n : 2n)
@@ -1491,12 +1492,12 @@ async function testBrowser() {
       assert.equal(await read(fixture.treasuryVault, 'paused', []), false)
       console.log('PASS V3.6 Treasury responsive keyboard navigation, permissions, wallet recovery, stale quote, swap, native withdrawal, new token pool, pause and resume')
     }
-    if (fixture.version === '3.10') {
+    if (['3.10', '3.11'].includes(fixture.version)) {
       const expectedId = (await readBatchPool('poolCount')) + 1n
       await openStudio()
       await click('button', 'New pool')
       await evalPage(() => document.querySelector('input[name="funding-source"][value="direct"]').click())
-      await editPoolName('V3.10 instant direct Treasury')
+      await editPoolName(`V${fixture.version} instant direct Treasury`)
       await wait('open NFT collection editor', () => {
         const button = document.querySelector('article button[aria-label="Edit NFT collections"]')
         if (!button) return false
@@ -1535,7 +1536,7 @@ async function testBrowser() {
         { sourceChainId: 137n, collection: fixture.nft, tokenId: batchIds[1] },
       ]] })
       await rpc('eth_call', [{ from: fixture.participant, to: fixture.ledger, data: attempt }, createdBlock.number])
-      console.log('PASS V3.10 Studio defaults to Start now and direct Treasury pool accepts stake in the creation block')
+      console.log(`PASS V${fixture.version} Studio defaults to Start now and direct Treasury pool accepts stake in the creation block`)
     }
     console.log(
       'PASS Studio filters, FarmCard preview, signed creation and deposit, off-chain edit and clean catalogue read',

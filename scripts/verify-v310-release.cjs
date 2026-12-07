@@ -4,10 +4,11 @@ const { createHash } = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
-const lock = require('./v310-release-lock.json')
-
-const [directory, contractsRepo, pairingPath] = process.argv.slice(2)
-if (!directory || !contractsRepo || !pairingPath) throw new Error('Usage: verify-v310-release.cjs ARTIFACT_DIR CONTRACTS_REPO EVIDENCE_FILE')
+const [directory, contractsRepo, pairingPath, profile = 'v310'] = process.argv.slice(2)
+if (!directory || !contractsRepo || !pairingPath || !['v310', 'v311'].includes(profile)) {
+  throw new Error('Usage: verify-v310-release.cjs ARTIFACT_DIR CONTRACTS_REPO EVIDENCE_FILE [v310|v311]')
+}
+const lock = require(`./${profile}-release-lock.json`)
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim()
 const manifestFile = fs.readFileSync(path.join(directory, 'manifest.json'))
@@ -55,9 +56,30 @@ function assertCompatible(frontend, compiled) {
   }
 }
 
-const ledger = artifact('UniversalRewardsV310')
+const ledger = artifact(profile === 'v311' ? 'UniversalRewardsV311' : 'UniversalRewardsV310')
 assert.equal(ledger.entry.runtimeBytes, lock.runtimeBytes)
 assert.ok(ledger.entry.runtimeBytes <= 24_576)
+if (profile === 'v311') {
+  assert.ok(ledger.entry.runtimeBytes < 18_432)
+  const graph = {}
+  function collect(name) {
+    if (graph[name]) return
+    const component = artifact(name)
+    const links = component.evm.deployedBytecode.linkReferences
+    assert.deepEqual(links, component.entry.runtimeLinkReferences)
+    graph[name] = {}
+    for (const [source, libraries] of Object.entries(links)) {
+      for (const [target, offsets] of Object.entries(libraries)) {
+        assert.equal(artifact(target).source, source)
+        assert.ok(offsets.every(({ length }) => length === 20))
+        graph[name][target] = offsets.map(({ start }) => start)
+        collect(target)
+      }
+    }
+  }
+  collect(ledger.name)
+  assert.deepEqual(require('../src/features/universalRewards/linksV311.json'), graph)
+}
 const core = frontendAbi('abi')
 const v36 = frontendAbi('abiV36')
 assertCompatible([...core.universalRewardsAbi, ...frontendAbi('positionBatch').positionBatchAbi], ledger)
@@ -69,4 +91,4 @@ assertCompatible([...core.managedNftCollectionAbi, ...frontendAbi('managedBatch'
 const pairing = { ...lock, frontendCommit: git('rev-parse', 'HEAD'), ledgerAbiSha256: ledger.entry.abiSha256,
   eip170Headroom: 24_576 - ledger.entry.runtimeBytes }
 fs.writeFileSync(pairingPath, JSON.stringify(pairing, null, 2) + '\n')
-console.log('Verified V3.10 ABI, compiler input, runtime size and paired repository commits')
+console.log(`Verified ${lock.release} ABI, compiler input, runtime size and paired repository commits`)

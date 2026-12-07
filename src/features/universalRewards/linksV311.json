@@ -1,0 +1,54 @@
+{
+  "UniversalRewardsV311": {
+    "ManagedRewardPositions": [
+      5147,
+      8255
+    ],
+    "DirectPositionsV311": [
+      1432,
+      3380,
+      4011,
+      4175,
+      5330,
+      6503,
+      7851,
+      8015,
+      8883
+    ],
+    "LedgerFundingV311": [
+      1764,
+      4703,
+      5722,
+      6284,
+      11166,
+      14307,
+      14600
+    ],
+    "PoolConfigurationV311": [
+      13779
+    ],
+    "TreasuryRewardFunding": [
+      12683
+    ]
+  },
+  "ManagedRewardPositions": {},
+  "DirectPositionsV311": {
+    "RewardTransferV38": [
+      3372
+    ]
+  },
+  "RewardTransferV38": {},
+  "LedgerFundingV311": {
+    "TreasuryRewardFunding": [
+      6202
+    ],
+    "RewardTransferV38": [
+      1358,
+      1646,
+      6696,
+      6899
+    ]
+  },
+  "TreasuryRewardFunding": {},
+  "PoolConfigurationV311": {}
+}

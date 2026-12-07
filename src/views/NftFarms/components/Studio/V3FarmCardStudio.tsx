@@ -826,7 +826,7 @@ export default function V3FarmCardStudio({
                 {startPreset === 'now'
                   ? 'The pool opens when its creation transaction is confirmed.'
                   : !studio.supportsStartNow
-                  ? 'Choose a scheduled start. Start now is available on the V3.10 ledger.'
+                  ? 'Choose a scheduled start. Start now is available on V3.10 and later supported ledgers.'
                   : startPreset === 'custom'
                   ? 'The date uses your local time zone.'
                   : 'The start time is set when you review the plan.'}

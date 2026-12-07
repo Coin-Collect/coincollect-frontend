@@ -177,7 +177,7 @@ export async function readV3Studio(client: V3Client, deployment: V3Deployment) {
     treasury,
     supported,
     capacity,
-    supportsStartNow: version === '3.10.0',
+    supportsStartNow: version === '3.10.0' || version === '3.11.0',
     timestamp: block.timestamp,
     blockNumber: block.number,
   }

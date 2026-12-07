@@ -14,9 +14,10 @@ Pool Studio V3, uygulamadaki ürün ailesinin adıdır. Aşağıdaki numaralar h
 | V3.7.0 | Direct Treasury. Her ödül tokenının miktarı ayrı girilip mevcut Treasury bakiyesinden havuza doğrudan ayrılabilir. Tek bütçe tokenıyla swap seçeneği de kullanılabilir. |
 | V3.8.0 | Direct Treasury üzerinde toplu Harvest ve doğrudan stake edilen NFT'ler için toplu Unstake & Harvest. Bir işlemde en fazla 32 NFT işlenir. Kontrat `VERSION()` ile `3.8.0` döndürür. |
 | V3.9.0 | Karma havuzlarda doğrudan NFT'ler için toplu Unstake seçicisi. Yeni Polygon ERC-1155 adaptörü, bir koleksiyonda 16 farklı NFT kimliğinin seçilen miktarlarını tek işlemde çıkarır. |
+| V3.11.0 | Sabit bağlantılı kütüphanelerle daha küçük ledger. Mevcut ödül ve Treasury akışları korunur. |
 | V3.10.0 | Start now. Havuz başlangıcı, oluşturma işleminin blok saatinden alınır. Studio ayrıca 15 dakika, 1 saat, 24 saat ve özel tarih seçeneklerini sunar. |
 
-V3.0–V3.10 arası on bir ana teslim vardır. V3.5 ve V3.6 altındaki altı yama etiketi ayrı canlı kontrat adresleri anlamına gelmez. Sürümlerin zincir üzerinde kullanılabilirliği aşağıdaki dağıtım kaydıyla belirlenir.
+V3.0–V3.11 arası on iki ana teslim vardır. V3.5 ve V3.6 altındaki altı yama etiketi ayrı canlı kontrat adresleri anlamına gelmez. Sürümlerin zincir üzerinde kullanılabilirliği aşağıdaki dağıtım kaydıyla belirlenir.
 
 ## Yerel test dağıtımları
 
@@ -100,3 +101,7 @@ V3.10 sürüm adayı, V3.7, V3.9 ve V3.10 dağıtımlarını aynı Studio'da se�
 - Aday, ortak testte aktif ve üretimde aktif durumları ayrı yazılır. Mevcut havuzlar kendi kontratlarında kalır.
 
 Önceki kayıtlar [V3 çalışma kılavuzu](universal-rewards-v3.md), [V3.6 Treasury](universal-rewards-v36-treasury.md) ve [V3.6.2 kabul kaydı](universal-rewards-v362-acceptance.md) içinde yer alır.
+
+### V3.11.0-rc · Modüler ledger
+
+V3.11; havuz kurulumunu, doğrudan NFT pozisyonlarını ve fonlamayı derleme sırasında sabitlenen üç kütüphaneye taşır. Ledger 15.916 bayttır. V3.10 ile ABI ve tipli storage düzeni karşılaştırılır. Studio, V3.11 kaydında Treasury ve bağlı kütüphanelerin adresleriyle çalışma kodu hash’lerini doğrular. Bu sürüm adayı mevcut yerel dağıtımların, havuzların veya kullanıcı pozisyonlarının yerine geçmez.

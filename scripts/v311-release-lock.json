@@ -1,0 +1,7 @@
+{
+  "release": "3.11.0-rc",
+  "contractsCommit": "d2bc92fdb6aca09067bb109bc2cfd582d892e0d8",
+  "manifestSha256": "2dc4257145f9ddca04d7001383a70b49a833f122b445471257a0780367938434",
+  "standardInputSha256": "4b1f308adc0099a7649d6c9a0166207c5f5b3bb2dd8f4bec8dcfcf0360e6f1bb",
+  "runtimeBytes": 15916
+}

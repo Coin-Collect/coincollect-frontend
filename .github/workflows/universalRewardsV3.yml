@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ledger: [frozen, v36, v310]
+        ledger: [frozen, v36, v310, v311]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,7 +69,11 @@ jobs:
       - name: Read pinned contracts commit
         id: release
         working-directory: frontend
-        run: echo "commit=$(jq -er .contractsCommit scripts/v310-release-lock.json)" >> "$GITHUB_OUTPUT"
+        env:
+          PROFILE: ${{ matrix.ledger == 'v311' && 'v311' || 'v310' }}
+        run: |
+          echo "commit=$(jq -er .contractsCommit "scripts/${PROFILE}-release-lock.json")" >> "$GITHUB_OUTPUT"
+          echo "release=$(jq -er .release "scripts/${PROFILE}-release-lock.json")" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
           repository: Coin-Collect/coincollect-smart-contracts
@@ -91,19 +95,22 @@ jobs:
           cmp "$RUNNER_TEMP/v3-abi.ts" ../../../frontend/src/features/universalRewards/abi.ts
           node scripts/export-v36-abi.cjs "$RUNNER_TEMP/v36-abi.ts"
           cmp "$RUNNER_TEMP/v36-abi.ts" ../../../frontend/src/features/universalRewards/abiV36.ts
-      - name: Reproduce V3.10 release and verify exact ABI pairing
-        if: matrix.ledger == 'v310'
+      - name: Reproduce the release and verify exact ABI and library pairing
+        if: matrix.ledger == 'v310' || matrix.ledger == 'v311'
         working-directory: frontend
+        env:
+          PROFILE: ${{ matrix.ledger }}
+          RELEASE: ${{ steps.release.outputs.release }}
         run: |
-          node ../contracts/projects/universal-rewards-v3/scripts/build-release.cjs "$RUNNER_TEMP/v310" 3.10.0-rc
-          cmp ../contracts/projects/universal-rewards-v3/release-manifest-v310.json "$RUNNER_TEMP/v310/manifest.json"
-          node scripts/verify-v310-release.cjs "$RUNNER_TEMP/v310" ../contracts "$RUNNER_TEMP/v310-audit-pairing.json"
-      - name: Upload exact V3.10 ABI and compiler pairing
-        if: matrix.ledger == 'v310'
+          node ../contracts/projects/universal-rewards-v3/scripts/build-release.cjs "$RUNNER_TEMP/$PROFILE" "$RELEASE"
+          cmp "../contracts/projects/universal-rewards-v3/release-manifest-$PROFILE.json" "$RUNNER_TEMP/$PROFILE/manifest.json"
+          node scripts/verify-v310-release.cjs "$RUNNER_TEMP/$PROFILE" ../contracts "$RUNNER_TEMP/$PROFILE-audit-pairing.json" "$PROFILE"
+      - name: Upload exact ABI and compiler pairing
+        if: matrix.ledger == 'v310' || matrix.ledger == 'v311'
         uses: actions/upload-artifact@v4
         with:
-          name: v310-audit-pairing
-          path: ${{ runner.temp }}/v310-audit-pairing.json
+          name: ${{ matrix.ledger }}-audit-pairing
+          path: ${{ runner.temp }}/${{ matrix.ledger }}-audit-pairing.json
           if-no-files-found: error
       - name: Run isolated production browser acceptance
         working-directory: frontend
@@ -111,6 +118,7 @@ jobs:
         env:
           COINCOLLECT_V36_FIXTURE: ${{ matrix.ledger == 'v36' && '1' || '0' }}
           COINCOLLECT_V310_FIXTURE: ${{ matrix.ledger == 'v310' && '1' || '0' }}
+          COINCOLLECT_V311_FIXTURE: ${{ matrix.ledger == 'v311' && '1' || '0' }}
           V3_BROWSER_TREASURY_SCREENSHOT: ${{ runner.temp }}/v361-treasury-mobile.png
           V3_BROWSER_TREASURY_DESKTOP_SCREENSHOT: ${{ runner.temp }}/v361-treasury-desktop.png
       - name: Verify the V2 factory and user lifecycle on a pinned Polygon fork
