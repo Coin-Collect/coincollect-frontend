@@ -1597,8 +1597,11 @@ async function testBrowser() {
       await field('presentation-name', 'Operator published this pool')
       await click('button', 'Save presentation')
       await has('Presentation published')
-      await visit('/nftpools/v3/' + limitedPoolId + '?deployment=v3.12', fixture.team.limited)
-      await has('Operator published this pool')
+      await click('a', 'View public pool')
+      await wait('the published V3.12 pool is visible on its public route', (poolId) =>
+        location.pathname === '/nftpools/v3/' + poolId &&
+        new URLSearchParams(location.search).get('deployment') === 'v3.12' &&
+        document.querySelector('h1')?.innerText === 'Operator published this pool', limitedPoolId.toString())
       await openStudio(fixture.team.limited)
       await click('button', 'Team & Access')
       await has('Operator · Active')
