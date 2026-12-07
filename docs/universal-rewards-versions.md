@@ -14,16 +14,18 @@ Pool Studio V3, uygulamadaki ürün ailesinin adıdır. Aşağıdaki numaralar h
 | V3.7.0 | Direct Treasury. Her ödül tokenının miktarı ayrı girilip mevcut Treasury bakiyesinden havuza doğrudan ayrılabilir. Tek bütçe tokenıyla swap seçeneği de kullanılabilir. |
 | V3.8.0 | Direct Treasury üzerinde toplu Harvest ve doğrudan stake edilen NFT'ler için toplu Unstake & Harvest. Bir işlemde en fazla 32 NFT işlenir. Kontrat `VERSION()` ile `3.8.0` döndürür. |
 | V3.9.0 | Karma havuzlarda doğrudan NFT'ler için toplu Unstake seçicisi. Yeni Polygon ERC-1155 adaptörü, bir koleksiyonda 16 farklı NFT kimliğinin seçilen miktarlarını tek işlemde çıkarır. |
-| V3.11.0 | Sabit bağlantılı kütüphanelerle daha küçük ledger. Mevcut ödül ve Treasury akışları korunur. |
 | V3.10.0 | Start now. Havuz başlangıcı, oluşturma işleminin blok saatinden alınır. Studio ayrıca 15 dakika, 1 saat, 24 saat ve özel tarih seçeneklerini sunar. |
+| V3.11.0 | Sabit bağlantılı kütüphanelerle daha küçük ledger. Mevcut ödül ve Treasury akışları korunur. |
+| V3.12.0 | Tek Owner, bağımsız Operator cüzdanları, token bazlı Treasury limitleri ve Studio’dan imzalı havuz sunumu yayını. |
 
-V3.0–V3.11 arası on iki ana teslim vardır. V3.5 ve V3.6 altındaki altı yama etiketi ayrı canlı kontrat adresleri anlamına gelmez. Sürümlerin zincir üzerinde kullanılabilirliği aşağıdaki dağıtım kaydıyla belirlenir.
+V3.0–V3.12 arası on üç ana teslim vardır. V3.5 ve V3.6 altındaki altı yama etiketi ayrı canlı kontrat adresleri anlamına gelmez. Sürümlerin zincir üzerinde kullanılabilirliği aşağıdaki dağıtım kaydıyla belirlenir.
 
 ## Yerel test dağıtımları
 
 | Ortam | Sürüm | Durum |
 | --- | --- | --- |
-| CoinCollect yerel test ağı, `31337` | V3.10.0-rc | Studio'nun aktif dağıtımı. Ledger `0x4b000724210A4E1B98792c5Ba375465B890feF00`, Treasury `0x6bB33e86947570EA4C02E4397b92914cb69f7109`, ERC-1155 adaptörü `0x7806403712FfeC18a543ab8794d482Aa122f78E3`. |
+| CoinCollect yerel test ağı, `31337` | V3.12.0-rc | Studio’nun varsayılan dağıtımı. Ledger `0xe1335885f0DDf3303AaE5b07dc3B352DFDc63E5C`, Treasury `0xfF3224CD680f6defe4Ec5d7594a2100C1C3a10C9`. |
+| CoinCollect yerel test ağı, `31337` | V3.10.0-rc | Korunan önceki dağıtım. Ledger `0x4b000724210A4E1B98792c5Ba375465B890feF00`, Treasury `0x6bB33e86947570EA4C02E4397b92914cb69f7109`, ERC-1155 adaptörü `0x7806403712FfeC18a543ab8794d482Aa122f78E3`. |
 | CoinCollect yerel test ağı, `31337` | V3.9.0-rc | Önceki dağıtım. Beş havuz ve Treasury kayıtları kendi kontratlarında korunuyor. Ledger `0x1e1C00c721e8b634E2388A0B8bB9BcCcf5B58259`, Treasury `0x85645e9cb03a6E4c8Fe179FdF33d45A4D8738758`, ERC-1155 adaptörü `0x68D3DdC245a9cC57F054fe73965586FCc1378FEb`. |
 | CoinCollect yerel test ağı, `31337` | V3.7.0 Direct Treasury | Ledger `0x8559bb75c406c85af322085576a1907abb0f61f8`. Üç eski havuz ve Treasury kayıtları bu kontratta duruyor. |
 | Sürüm paketi | V3.8.0-rc | Ana kontrat `UniversalRewardsV38` ilk kez V3.9.0-rc paketiyle yerel test ağına dağıtıldı. |
