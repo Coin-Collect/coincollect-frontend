@@ -6,7 +6,7 @@ import { operatorAccessAbi, operatorCall, readOperatorSpending, type OperatorBud
 import type { V3Client, V3Deployment } from './runtime'
 import { parseV3Amount, type V3StudioSnapshot } from './studio'
 import { describeV3Error } from './transactions'
-import { V3Actions, V3Button, V3Card, V3Error, V3Field, V3Muted } from './styles'
+import { V3Actions, V3Button, V3Error, V3Field, V3Muted } from './styles'
 
 const Frame = styled.div`
   display: grid;
@@ -14,11 +14,29 @@ const Frame = styled.div`
   max-width: 960px;
   margin: 0 auto;
 `
-const Panel = styled(V3Card)`
+const Panel = styled.section`
   display: grid;
-  gap: 16px;
-  padding: 20px;
-  h2 { margin: 0; }
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(16px, 2.5vw, 24px);
+  border: 1px solid ${({ theme }) => theme.colors.cardBorder};
+  border-radius: 18px;
+  background: ${({ theme }) => theme.colors.backgroundAlt};
+  h2 { margin: 0; font-size: 1.25rem; font-weight: 750; }
+  code { overflow-wrap: anywhere; }
+  p { margin: 0; }
+`
+const TeamHeading = styled(V3Actions)`
+  justify-content: space-between;
+  padding-bottom: 8px;
+`
+const OwnerIdentity = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 18px;
+  strong { font-size: 1rem; }
+  code { color: ${({ theme }) => theme.colors.textSubtle}; font-size: .88rem; }
 `
 const Member = styled.div`
   display: flex;
@@ -26,7 +44,9 @@ const Member = styled.div`
   justify-content: space-between;
   align-items: center;
   gap: 10px 16px;
-  padding: 14px 0;
+  padding: 12px 0;
+  > div { flex: 1 1 215px; min-width: 0; }
+  > button { justify-self: end; min-height: 40px; }
   border-bottom: 1px solid ${({ theme }) => theme.colors.cardBorder};
   &:last-child { border-bottom: 0; }
   code { overflow-wrap: anywhere; font-size: .82rem; }
@@ -264,7 +284,7 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
   return (
     <Frame aria-label="Team and access">
       <Panel>
-        <div><strong>Owner</strong><p><code>{studio.admin}</code></p></div>
+        <OwnerIdentity><strong>Owner</strong><code>{studio.admin}</code></OwnerIdentity>
         {team.data?.pendingOwner && !isAddressEqual(team.data.pendingOwner, zeroAddress) && (
           <V3Muted>Pending owner · <code>{team.data.pendingOwner}</code></V3Muted>
         )}
@@ -277,10 +297,10 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
       {owner && (
         <>
           <Panel>
-            <V3Actions>
+            <TeamHeading>
               <h2>Operators</h2>
               <V3Button type="button" disabled={locked} onClick={() => void open()}>Add operator</V3Button>
-            </V3Actions>
+            </TeamHeading>
             {team.loading && <V3Muted role="status">Reading current access…</V3Muted>}
             {team.error && <V3Error role="alert">{team.error}</V3Error>}
             {team.data?.operators.length === 0 && <V3Muted>Authorized wallets will appear here.</V3Muted>}
