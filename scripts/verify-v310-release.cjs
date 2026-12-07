@@ -5,8 +5,8 @@ const fs = require('node:fs')
 const path = require('node:path')
 const ts = require('typescript')
 const [directory, contractsRepo, pairingPath, profile = 'v310'] = process.argv.slice(2)
-if (!directory || !contractsRepo || !pairingPath || !['v310', 'v311'].includes(profile)) {
-  throw new Error('Usage: verify-v310-release.cjs ARTIFACT_DIR CONTRACTS_REPO EVIDENCE_FILE [v310|v311]')
+if (!directory || !contractsRepo || !pairingPath || !['v310', 'v311', 'v312'].includes(profile)) {
+  throw new Error('Usage: verify-v310-release.cjs ARTIFACT_DIR CONTRACTS_REPO EVIDENCE_FILE [v310|v311|v312]')
 }
 const lock = require(`./${profile}-release-lock.json`)
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -44,8 +44,9 @@ function parameter({ type, indexed, components }, includeNames = false) {
 }
 
 function signature(entry) {
-  const { type, name, stateMutability, anonymous, inputs = [], outputs = [] } = entry
-  return JSON.stringify({ type, name, stateMutability, anonymous, inputs: inputs.map((input) => parameter(input)),
+  const { type, name, stateMutability, inputs = [], outputs = [] } = entry
+  const anonymous = type === 'event' ? entry.anonymous ?? false : entry.anonymous
+  return JSON.stringify({ type, name, stateMutability, anonymous, inputs: inputs.map((input) => parameter(type === 'event' ? { ...input, indexed: input.indexed ?? false } : input)),
     outputs: outputs.map((output) => parameter(output, true)) })
 }
 
@@ -56,10 +57,10 @@ function assertCompatible(frontend, compiled) {
   }
 }
 
-const ledger = artifact(profile === 'v311' ? 'UniversalRewardsV311' : 'UniversalRewardsV310')
+const ledger = artifact('UniversalRewardsV' + profile.slice(1))
 assert.equal(ledger.entry.runtimeBytes, lock.runtimeBytes)
 assert.ok(ledger.entry.runtimeBytes <= 24_576)
-if (profile === 'v311') {
+if (profile !== 'v310') {
   assert.ok(ledger.entry.runtimeBytes < 18_432)
   const graph = {}
   function collect(name) {
@@ -78,14 +79,22 @@ if (profile === 'v311') {
     }
   }
   collect(ledger.name)
-  assert.deepEqual(require('../src/features/universalRewards/linksV311.json'), graph)
+  assert.deepEqual(require('../src/features/universalRewards/linksV' + profile.slice(1) + '.json'), graph)
 }
 const core = frontendAbi('abi')
 const v36 = frontendAbi('abiV36')
 assertCompatible([...core.universalRewardsAbi, ...frontendAbi('positionBatch').positionBatchAbi], ledger)
-assertCompatible(v36.treasuryVaultV36Abi, artifact('TreasuryVaultV36'))
-assertCompatible(v36.treasuryAssetsV36Abi, artifact('TreasuryAssetsV36'))
-assertCompatible(v36.rewardRoutePlannerV36Abi, artifact('RewardRoutePlannerV36'))
+const coreSuffix = profile === 'v312' ? 'V312' : 'V36'
+assertCompatible(v36.treasuryVaultV36Abi, artifact('TreasuryVault' + coreSuffix))
+assertCompatible(v36.treasuryAssetsV36Abi, artifact('TreasuryAssets' + coreSuffix))
+assertCompatible(v36.rewardRoutePlannerV36Abi, artifact('RewardRoutePlanner' + coreSuffix))
+if (profile === 'v312') {
+  const access = frontendAbi('operatorAccess')
+  assertCompatible(access.operatorAccessAbi, artifact('CoinCollectAccess'))
+  for (const name of [ledger.name, 'TreasuryVaultV312', 'TreasuryAssetsV312', 'RewardRoutePlannerV312']) {
+    assertCompatible(access.authorityRelationshipAbi.filter(({ name }) => name === 'access'), artifact(name))
+  }
+}
 assertCompatible([...core.managedNftCollectionAbi, ...frontendAbi('managedBatch').managedBatchAbi], artifact('ManagedNftCollectionV39'))
 
 const pairing = { ...lock, frontendCommit: git('rev-parse', 'HEAD'), ledgerAbiSha256: ledger.entry.abiSha256,

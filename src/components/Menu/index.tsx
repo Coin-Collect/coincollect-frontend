@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from 'react'
 import { useRouter } from 'next/router'
-import { isAddressEqual } from 'viem'
 import { NextLinkFromReactRouter } from 'components/NextLink'
 import { Menu as UikitMenu } from '@pancakeswap/uikit'
 import { languageList } from 'config/localization/languages'
@@ -15,7 +14,7 @@ import { hasAdminWalletAccess } from 'features/poolManager/adminNavigation'
 import { POOL_MANAGER_CHAIN_ID } from 'features/poolManager/constants'
 import { getNftSmartChefFactoryAddress } from 'utils/addressHelpers'
 import { useV3Query } from 'features/universalRewards/hooks'
-import { createV3Client, getV3Deployment, readV3Operator } from 'features/universalRewards/runtime'
+import { createV3Client, getV3Deployments, readV3Access } from 'features/universalRewards/runtime'
 import UserMenu from './UserMenu'
 import GlobalSettings from './GlobalSettings'
 import FooterControls from './FooterControls'
@@ -61,13 +60,17 @@ const Menu = ({ children, ...props }) => {
     ? '/admin'
     : undefined
 
-  const v3Deployment = useMemo(getV3Deployment, [])
-  const loadV3Operator = useCallback(() => {
-    if (!v3Deployment) throw new Error('V3 deployment is unavailable.')
-    return readV3Operator(createV3Client(), v3Deployment)
-  }, [v3Deployment])
-  const v3Operator = useV3Query(account && v3Deployment ? v3Deployment.address : '', loadV3Operator)
-  const showV3Studio = Boolean(account && v3Operator.data && !v3Operator.error && isAddressEqual(account, v3Operator.data))
+  const v3Deployments = useMemo(getV3Deployments, [])
+  const loadV3Operator = useCallback(async () => {
+    if (!account) return false
+    const client = createV3Client()
+    const eligible = await Promise.all(v3Deployments.map((deployment) =>
+      readV3Access(client, deployment, account).catch(() => false),
+    ))
+    return eligible.some(Boolean)
+  }, [account, v3Deployments])
+  const v3Operator = useV3Query(account && v3Deployments.length ? `v3-access:${account}` : '', loadV3Operator)
+  const showV3Studio = Boolean(account && v3Operator.data && !v3Operator.error)
   const navItems = useMemo(() => getNavConfig(t, account, adminHref, showV3Studio), [account, adminHref, showV3Studio, t])
   const drawerLinks = useMemo(() => getDrawerLinks(navItems), [navItems])
   const topLinks = useMemo(() => getTopLinks(navItems), [navItems])

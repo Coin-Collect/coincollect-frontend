@@ -57,11 +57,11 @@ jobs:
 
   v3-browser-and-abi:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        ledger: [frozen, v36, v310, v311]
+        ledger: [frozen, v36, v310, v311, v312]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,7 +70,7 @@ jobs:
         id: release
         working-directory: frontend
         env:
-          PROFILE: ${{ matrix.ledger == 'v311' && 'v311' || 'v310' }}
+          PROFILE: ${{ matrix.ledger == 'v312' && 'v312' || matrix.ledger == 'v311' && 'v311' || 'v310' }}
         run: |
           echo "commit=$(jq -er .contractsCommit "scripts/${PROFILE}-release-lock.json")" >> "$GITHUB_OUTPUT"
           echo "release=$(jq -er .release "scripts/${PROFILE}-release-lock.json")" >> "$GITHUB_OUTPUT"
@@ -96,7 +96,7 @@ jobs:
           node scripts/export-v36-abi.cjs "$RUNNER_TEMP/v36-abi.ts"
           cmp "$RUNNER_TEMP/v36-abi.ts" ../../../frontend/src/features/universalRewards/abiV36.ts
       - name: Reproduce the release and verify exact ABI and library pairing
-        if: matrix.ledger == 'v310' || matrix.ledger == 'v311'
+        if: matrix.ledger == 'v310' || matrix.ledger == 'v311' || matrix.ledger == 'v312'
         working-directory: frontend
         env:
           PROFILE: ${{ matrix.ledger }}
@@ -106,7 +106,7 @@ jobs:
           cmp "../contracts/projects/universal-rewards-v3/release-manifest-$PROFILE.json" "$RUNNER_TEMP/$PROFILE/manifest.json"
           node scripts/verify-v310-release.cjs "$RUNNER_TEMP/$PROFILE" ../contracts "$RUNNER_TEMP/$PROFILE-audit-pairing.json" "$PROFILE"
       - name: Upload exact ABI and compiler pairing
-        if: matrix.ledger == 'v310' || matrix.ledger == 'v311'
+        if: matrix.ledger == 'v310' || matrix.ledger == 'v311' || matrix.ledger == 'v312'
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.ledger }}-audit-pairing
@@ -119,8 +119,18 @@ jobs:
           COINCOLLECT_V36_FIXTURE: ${{ matrix.ledger == 'v36' && '1' || '0' }}
           COINCOLLECT_V310_FIXTURE: ${{ matrix.ledger == 'v310' && '1' || '0' }}
           COINCOLLECT_V311_FIXTURE: ${{ matrix.ledger == 'v311' && '1' || '0' }}
+          COINCOLLECT_V312_FIXTURE: ${{ matrix.ledger == 'v312' && '1' || '0' }}
+          V3_BROWSER_TEAM_DESKTOP: ${{ runner.temp }}/v312-team-desktop.png
+          V3_BROWSER_TEAM_MOBILE: ${{ runner.temp }}/v312-team-mobile.png
           V3_BROWSER_TREASURY_SCREENSHOT: ${{ runner.temp }}/v361-treasury-mobile.png
           V3_BROWSER_TREASURY_DESKTOP_SCREENSHOT: ${{ runner.temp }}/v361-treasury-desktop.png
+      - name: Upload Team & Access desktop and mobile evidence
+        if: matrix.ledger == 'v312'
+        uses: actions/upload-artifact@v4
+        with:
+          name: v312-team-chrome
+          path: ${{ runner.temp }}/v312-team-*.png
+          if-no-files-found: error
       - name: Verify the V2 factory and user lifecycle on a pinned Polygon fork
         if: ${{ !cancelled() && matrix.ledger == 'v310' }}
         working-directory: frontend

@@ -1,5 +1,16 @@
 # CoinCollect · Final production readiness
 
+## Güncel aday · Universal Rewards 3.12.0-rc
+
+**Polygon mainnet NO-GO.** V3.12 ledger 17.110 bayt. Owner, Operator ve token bazlı kümülatif harcama yetkileri tek bir on-chain otoritede uygulanır. Treasury tahsisleri ve swap giriş tutarları limiti düşürür. Mevcut bütçeyle yapılan replenishment ikinci kez ücretlenmez. Eski deployment kayıtları kendi ABI ve yetki modelleriyle kullanılabilir.
+
+- Kontrat adayı `3eecfe7194ce275c7fc913e882304dbef9c807bd`. [V3.12 kontrat CI](https://github.com/Coin-Collect/coincollect-smart-contracts/actions/runs/47791460234)
+- Frontend pairing girdisi `scripts/v312-release-lock.json`. Anahtar ve cüzdan oturumu paylaşmadan kullanılacak arayüzler, deployment sırası ve izin matrisi kontrat dokümanında. [V3.12 Operator Access](https://github.com/Coin-Collect/coincollect-smart-contracts/blob/3eecfe7194ce275c7fc913e882304dbef9c807bd/projects/universal-rewards-v3/V3.12-OPERATOR-ACCESS.md)
+- Üretim öncesi bağımsız denetim, onaylı Owner adresi, yetki devri provası, token ve rota incelemesi, MetaMask ve WalletConnect kabulü ve açık yayın onayı gerekiyor.
+- Korunan yerel RPC yanıt vermedi. Kabul koşuları GitHub CI'ın izole fixture zincirlerini kullanıyor. Mevcut deployment ağına yeni aday kurulmadı.
+
+## Önceki V3.10 yayın kaydı
+
 7 Aralık 2026 · Universal Rewards `3.10.0-rc`
 
 **GO — bağımsız denetime teslim. NO-GO — Polygon mainnet yayını.** Yayın adayı V3.10. Yetkili production dağıtım planı, bağımsız denetim, cüzdan kabulü ve operasyon onayları açık.

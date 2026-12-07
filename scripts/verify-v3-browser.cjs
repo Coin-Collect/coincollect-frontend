@@ -949,11 +949,11 @@ async function testBrowser() {
       ])
     const beforeHarvest = await rpc('eth_blockNumber')
     await click('article button', 'Harvest')
-    await has(['3.10', '3.11'].includes(fixture.version) ? 'Confirmed on the settlement network.' : '3 of 3 transactions confirmed on the settlement network.')
+    await has(['3.10', '3.11', '3.12'].includes(fixture.version) ? 'Confirmed on the settlement network.' : '3 of 3 transactions confirmed on the settlement network.')
     assert.equal(await evalPage(() => document.querySelector('dialog[open]') === null), true)
     const harvestClaims = await claimsSince(beforeHarvest)
     assert.deepEqual(harvestClaims.map(({ topics }) => topics[2]).sort(), [...keys].sort())
-    assert.equal(new Set(harvestClaims.map(({ transactionHash }) => transactionHash)).size, ['3.10', '3.11'].includes(fixture.version) ? 1 : 3)
+    assert.equal(new Set(harvestClaims.map(({ transactionHash }) => transactionHash)).size, ['3.10', '3.11', '3.12'].includes(fixture.version) ? 1 : 3)
     assert.equal(await readBatchPool('walletsNftCount', [batchId, fixture.participant]), 3n)
     await rpc('evm_increaseTime', [180])
     await rpc('evm_mine')
@@ -963,11 +963,11 @@ async function testBrowser() {
     await selectNft(batchIds[2])
     await has('2 NFTs selected')
     await click('dialog button', 'Unstake & Harvest')
-    await has(['3.10', '3.11'].includes(fixture.version) ? 'Confirmed on the settlement network.' : '2 of 2 transactions confirmed on the settlement network.')
+    await has(['3.10', '3.11', '3.12'].includes(fixture.version) ? 'Confirmed on the settlement network.' : '2 of 2 transactions confirmed on the settlement network.')
     await wait('selective Unstake dialog closes', () => document.querySelector('dialog[open]') === null)
     const exitClaims = await claimsSince(beforeExit)
     assert.deepEqual(exitClaims.map(({ topics }) => topics[2]).sort(), [keys[0], keys[2]].sort())
-    assert.equal(new Set(exitClaims.map(({ transactionHash }) => transactionHash)).size, ['3.10', '3.11'].includes(fixture.version) ? 1 : 2)
+    assert.equal(new Set(exitClaims.map(({ transactionHash }) => transactionHash)).size, ['3.10', '3.11', '3.12'].includes(fixture.version) ? 1 : 2)
     const seats = await Promise.all(keys.map((key) => readBatchPool('positionState', [batchId, key])))
     assert.equal(seats[0].seatOwner, '0x' + '0'.repeat(40))
     assert.equal(seats[1].seatOwner.toLowerCase(), fixture.participant.toLowerCase())
@@ -1276,7 +1276,7 @@ async function testBrowser() {
       const balanceBefore = await tokenBalance(fixture.operator)
       const nonceBefore = BigInt(await rpc('eth_getTransactionCount', [fixture.operator, 'latest']))
       await click('article button', 'Harvest')
-      const atomic = ['3.10', '3.11'].includes(fixture.version)
+      const atomic = ['3.10', '3.11', '3.12'].includes(fixture.version)
       await has(atomic ? 'Confirmed on the settlement network.' : '2 of 2 transactions confirmed on the settlement network.')
       assert.ok((await tokenBalance(fixture.operator)) > balanceBefore)
       assert.equal(BigInt(await rpc('eth_getTransactionCount', [fixture.operator, 'latest'])) - nonceBefore, atomic ? 1n : 2n)
@@ -1492,12 +1492,10 @@ async function testBrowser() {
       assert.equal(await read(fixture.treasuryVault, 'paused', []), false)
       console.log('PASS V3.6 Treasury responsive keyboard navigation, permissions, wallet recovery, stale quote, swap, native withdrawal, new token pool, pause and resume')
     }
-    if (['3.10', '3.11'].includes(fixture.version)) {
-      const expectedId = (await readBatchPool('poolCount')) + 1n
-      await openStudio()
+    const prepareDirectPool = async (title, tokenAddress, tokenSymbol, amount) => {
       await click('button', 'New pool')
       await evalPage(() => document.querySelector('input[name="funding-source"][value="direct"]').click())
-      await editPoolName(`V${fixture.version} instant direct Treasury`)
+      await editPoolName(title)
       await wait('open NFT collection editor', () => {
         const button = document.querySelector('article button[aria-label="Edit NFT collections"]')
         if (!button) return false
@@ -1515,15 +1513,20 @@ async function testBrowser() {
         button.click()
         return true
       })
-      await wait('select V3USD reward', () => {
-        const button = [...document.querySelectorAll('dialog button')].find((entry) => entry.textContent.trim().startsWith('V3USD'))
+      await wait('select reward token', (symbol) => {
+        const button = [...document.querySelectorAll('dialog button')].find((entry) => entry.textContent.trim().startsWith(symbol))
         if (!button) return false
         button.click()
         return true
-      })
+      }, tokenSymbol)
       await click('dialog button', 'Done')
       await wait('direct rewards dialog closes', () => !document.querySelector('dialog[open]'))
-      await field('direct-amount-' + fixture.dynamic.stable.toLowerCase(), '0.01')
+      await field('direct-amount-' + tokenAddress.toLowerCase(), amount)
+    }
+    if (['3.10', '3.11', '3.12'].includes(fixture.version)) {
+      const expectedId = (await readBatchPool('poolCount')) + 1n
+      await openStudio()
+      await prepareDirectPool(`V${fixture.version} instant direct Treasury`, fixture.dynamic.stable, 'V3USD', '0.01')
       await click('button', 'Review pool plan')
       await has('On pool creation')
       await click('button', 'Create pool and reserve rewards')
@@ -1537,6 +1540,86 @@ async function testBrowser() {
       ]] })
       await rpc('eth_call', [{ from: fixture.participant, to: fixture.ledger, data: attempt }, createdBlock.number])
       console.log(`PASS V${fixture.version} Studio defaults to Start now and direct Treasury pool accepts stake in the creation block`)
+    }
+    if (fixture.team) {
+      const teamAbi = parseAbi(['function canOperate(address account) view returns (bool)',
+        'function spending(address operator,address token) view returns (uint256,uint256,uint256)'])
+      const accessRead = async (functionName, args) => decodeFunctionResult({
+        abi: teamAbi, functionName,
+        data: await rpc('eth_call', [{ to: fixture.team.access, data: encodeFunctionData({ abi: teamAbi, functionName, args }) }, 'latest']),
+      })
+      const capture = async (file) => {
+        if (!file) return
+        const screenshot = await command('Page.captureScreenshot', { captureBeyondViewport: false })
+        fs.writeFileSync(file, Buffer.from(screenshot.data, 'base64'))
+      }
+      await viewport(1440, 900)
+      await openStudio()
+      await click('button', 'Team & Access')
+      await click('button', 'Add operator')
+      await field('operator-address', fixture.team.limited)
+      await click('button', 'Add token allowance')
+      await field('operator-token', fixture.token)
+      await field('operator-allowance', '0.125')
+      await click('button', 'Review access')
+      await has('0.125 cumulative limit')
+      await viewport(390, 844, true)
+      assert.ok(await evalPage(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))
+      await capture(process.env.V3_BROWSER_TEAM_MOBILE)
+      await click('dialog button', 'Authorize operator')
+      await has('Active · Limited budget')
+      assert.equal(await accessRead('canOperate', [fixture.team.limited]), true)
+      assert.equal((await accessRead('spending', [fixture.team.limited, fixture.token]))[2], parseEther('0.125'))
+      await viewport(1440, 900)
+      await click('button', 'Add operator')
+      await field('operator-address', fixture.team.unlimited)
+      await click('dialog label', 'Unlimited budget')
+      await click('button', 'Review access')
+      await click('dialog button', 'Authorize operator')
+      await has('Active · Unlimited budget')
+      assert.equal(await accessRead('canOperate', [fixture.team.unlimited]), true)
+      await capture(process.env.V3_BROWSER_TEAM_DESKTOP)
+
+      await openStudio(fixture.team.limited)
+      await has('Connected as Operator')
+      const limitedPoolId = (await readBatchPool('poolCount')) + 1n
+      await prepareDirectPool('Limited operator rewards', fixture.token, 'WPOL', '0.025')
+      await has('After allocation · 0.1 WPOL')
+      await click('button', 'Review pool plan')
+      await click('button', 'Create pool and reserve rewards')
+      await has('Manage pool #' + limitedPoolId)
+      assert.equal((await accessRead('spending', [fixture.team.limited, fixture.token]))[2], parseEther('0.1'))
+      await openStudio(fixture.team.unlimited)
+      await has('Connected as Operator')
+      const unlimitedPoolId = (await readBatchPool('poolCount')) + 1n
+      await prepareDirectPool('Unlimited operator rewards', fixture.dynamic.stable, 'V3USD', '0.01')
+      await click('button', 'Review pool plan')
+      await click('button', 'Create pool and reserve rewards')
+      await has('Manage pool #' + unlimitedPoolId)
+      await openStudio(fixture.team.limited)
+      await has('Connected as Operator')
+      await click('button', 'Treasury')
+      await has('Move funds')
+      assert.equal(await evalPage(() => [...document.querySelectorAll('[role="tab"]')]
+        .some((element) => element.textContent.trim() === 'Withdraw')), false)
+      const withdraw = encodeFunctionData({ abi: parseAbi(['function withdraw(address token,uint256 amount)']),
+        functionName: 'withdraw', args: [fixture.token, 1n] })
+      await assert.rejects(rpc('eth_call', [{ from: fixture.team.limited, to: fixture.treasuryVault, data: withdraw }, 'latest']))
+      await openStudio()
+      await click('button', 'Team & Access')
+      await wait('manage the limited operator', (address) => {
+        const row = [...document.querySelectorAll('code')].find((label) => label.textContent.toLowerCase() === address.toLowerCase())
+        const button = row?.parentElement?.parentElement?.querySelector('button')
+        if (!button || button.disabled) return false
+        button.click()
+        return true
+      }, fixture.team.limited)
+      await click('dialog button', 'Revoke access')
+      await click('dialog button', 'Confirm revocation')
+      await has('Inactive')
+      assert.equal(await accessRead('canOperate', [fixture.team.limited]), false)
+      assert.equal(await accessRead('canOperate', [fixture.team.unlimited]), true)
+      console.log('PASS V3.12 Team & Access authorizes limited and unlimited wallets and verifies revocation on-chain')
     }
     console.log(
       'PASS Studio filters, FarmCard preview, signed creation and deposit, off-chain edit and clean catalogue read',

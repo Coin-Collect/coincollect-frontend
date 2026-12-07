@@ -17,11 +17,15 @@ import { getLocalForkRpcUrl, getPolygonRuntimeChainId, isLocalForkMode } from 'c
 import { treasuryVaultAbi, universalRewardsAbi } from './abi'
 import { positionBatchAbi } from './positionBatch'
 import linksV311 from './linksV311.json'
+import linksV312 from './linksV312.json'
+import { authorityRelationshipAbi, canManageV3, operatorAccessAbi } from './operatorAccess'
 
 const ledgerV311 = 'UniversalRewardsV311'
 type RuntimeIdentity = { readonly address: Address; readonly runtimeHash: Hex }
-const v311LibraryNames = Object.keys(linksV311).filter((name) => name !== ledgerV311)
+const ledgerV312 = 'UniversalRewardsV312'
+const authorityKeys = ['access', 'registry', 'planner'] as const
 const isV311 = (id?: string) => /^v3\.11(?:\.|$)/.test(id ?? '')
+const isV312 = (id?: string) => /^v3\.12(?:\.|$)/.test(id ?? '')
 
 export interface V3Deployment {
   readonly address: Address
@@ -30,6 +34,7 @@ export interface V3Deployment {
   readonly id?: string
   readonly primary?: boolean
   readonly treasury?: RuntimeIdentity
+  readonly authority?: Readonly<Record<(typeof authorityKeys)[number], RuntimeIdentity>>
   readonly libraries?: Readonly<Record<string, RuntimeIdentity>>
 }
 
@@ -46,7 +51,7 @@ export function parseV3DeploymentRegistry(
   const addresses = new Set<string>()
   const vaults = new Set<string>()
   const entries = records.map((record) => {
-    const { id, chainId, address, runtimeHash, treasury, libraries } = record ?? {}
+    const { id, chainId, address, runtimeHash, treasury, libraries, authority } = record ?? {}
     if (
       typeof id !== 'string' || !/^v3\.[0-9]{1,3}(\.[0-9]{1,3})?$/.test(id) ||
       chainId !== primary.chainId ||
@@ -67,31 +72,40 @@ export function parseV3DeploymentRegistry(
     if (isPrimary && runtimeHash.toLowerCase() !== primary.runtimeHash.toLowerCase()) {
       throw new Error('V3 default ledger hash does not match its registry entry.')
     }
-    const libraryIdentities = isV311(id) ? parseV311Libraries(libraries, ledger, vault) : undefined
+    const team = isV312(id)
+    const libraryIdentities = team || isV311(id)
+      ? parseIdentities(libraries, Object.keys(team ? linksV312 : linksV311)
+        .filter((name) => name !== (team ? ledgerV312 : ledgerV311)), [ledger, vault], team ? 'V3.12' : 'V3.11')
+      : undefined
+    const authorityIdentities = team
+      ? parseIdentities(authority, authorityKeys, [ledger, vault, ...Object.values(libraryIdentities ?? {})
+        .map((library) => library.address)], 'V3.12') as V3Deployment['authority']
+      : undefined
     return {
       id, chainId, address: ledger, runtimeHash, primary: isPrimary,
       treasury: { address: vault, runtimeHash: treasury.runtimeHash },
       ...(libraryIdentities && { libraries: libraryIdentities }),
+      ...(authorityIdentities && { authority: authorityIdentities }),
     } satisfies V3Deployment
   })
   if (!entries.some(({ primary: isPrimary }) => isPrimary)) throw new Error('V3 default ledger is missing from the registry.')
   return entries
 }
 
-function parseV311Libraries(libraries: unknown, ledger: Address, vault: Address) {
-  if (!libraries || typeof libraries !== 'object' || Object.keys(libraries).length !== v311LibraryNames.length) {
-    throw new Error('V3.11 requires the complete linked library registry.')
+function parseIdentities(libraries: unknown, names: readonly string[], reserved: Address[], version: string) {
+  if (!libraries || typeof libraries !== 'object' || Object.keys(libraries).length !== names.length) {
+    throw new Error(`${version} requires the complete linked library and authority registry.`)
   }
   const records = libraries as Record<string, Partial<RuntimeIdentity> | undefined>
-  const used = new Set([ledger, vault])
-  return Object.fromEntries(v311LibraryNames.map((name) => {
+  const used = new Set(reserved)
+  return Object.fromEntries(names.map((name) => {
     const record = records[name]
     if (!record?.address || !isAddress(record.address) || isAddressEqual(record.address, zeroAddress)
       || !isHex(record.runtimeHash) || record.runtimeHash.length !== 66) {
-      throw new Error('Invalid V3.11 linked library identity.')
+      throw new Error(`Invalid ${version} linked library or authority identity.`)
     }
     const address = getAddress(record.address)
-    if (used.has(address)) throw new Error('Duplicate V3.11 linked library address.')
+    if (used.has(address)) throw new Error(`Duplicate ${version} linked library address or authority identity.`)
     used.add(address)
     return [name, { address, runtimeHash: record.runtimeHash }]
   }))
@@ -183,30 +197,35 @@ export async function readV3BatchLimit(client: V3Client, deployment: V3Deploymen
   }
 }
 
-async function validateV311Links(client: V3Client, deployment: V3Deployment, ledgerCode: Hex, blockNumber?: bigint) {
+async function validateV3Links(client: V3Client, deployment: V3Deployment, ledgerCode: Hex, blockNumber?: bigint) {
+  const team = isV312(deployment.id)
+  const graph = team ? linksV312 : linksV311
+  const ledger = team ? ledgerV312 : ledgerV311
+  const version = team ? 'V3.12' : 'V3.11'
   const { libraries } = deployment
   if (!libraries) throw new Error('V3.11 linked library identities are missing.')
-  const runtimes = Object.fromEntries(await Promise.all(v311LibraryNames.map(async (name) => {
+  const runtimes = Object.fromEntries(await Promise.all(Object.keys(graph).filter((name) => name !== ledger).map(async (name) => {
     const library = libraries[name]
     const code = library && await client.getCode({ address: library.address, blockNumber })
     if (!code || keccak256(code).toLowerCase() !== library.runtimeHash.toLowerCase()) {
-      throw new Error(`Unable to verify the V3.11 linked library ${name}.`)
+      throw new Error(`Unable to verify the ${version} linked library ${name}.`)
     }
     return [name, code.toLowerCase()]
   })))
-  runtimes[ledgerV311] = ledgerCode.toLowerCase()
-  for (const [name, links] of Object.entries(linksV311)) {
+  runtimes[ledger] = ledgerCode.toLowerCase()
+  for (const [name, links] of Object.entries(graph)) {
     for (const [target, offsets] of Object.entries(links) as [string, number[]][]) {
       const hexAddress = libraries[target].address.toLowerCase().slice(2)
       if (offsets.some((offset) => runtimes[name].slice(2 + offset * 2, 42 + offset * 2) !== hexAddress)) {
-        throw new Error(`V3.11 linked address mismatch for ${name} and ${target}.`)
+        throw new Error(`${version} linked address mismatch for ${name} and ${target}.`)
       }
     }
   }
 }
 
 export async function validateV3Deployment(client: V3Client, deployment: V3Deployment, blockNumber?: bigint) {
-  const modular = isV311(deployment.id)
+  const team = isV312(deployment.id)
+  const modular = team || isV311(deployment.id)
   const height = modular && blockNumber === undefined ? await client.getBlockNumber() : blockNumber
   const [actualChain, code] = await Promise.all([
     client.getChainId(),
@@ -219,8 +238,9 @@ export async function validateV3Deployment(client: V3Client, deployment: V3Deplo
   ) {
     throw new Error('The V3 deployment could not be verified on the selected chain.')
   }
-  if (modular) await validateV311Links(client, deployment, code, height)
+  if (modular) await validateV3Links(client, deployment, code, height)
   const { treasury } = deployment
+  if (team && (!treasury || !deployment.authority)) throw new Error('The V3.12 authority graph is missing.')
   if (!treasury) return
   const [vault, vaultCode, vaultLedger] = await Promise.all([
     client.readContract({ address: deployment.address, abi: universalRewardsAbi, functionName: 'treasuryVault', blockNumber: height }),
@@ -233,6 +253,8 @@ export async function validateV3Deployment(client: V3Client, deployment: V3Deplo
   ) {
     throw new Error('The Treasury could not be verified for this V3 ledger.')
   }
+  if (team) await validateV312Authority(client, deployment, height)
+
 }
 
 export async function readV3Operator(client: V3Client, deployment: V3Deployment) {
@@ -244,4 +266,49 @@ export async function readV3Operator(client: V3Client, deployment: V3Deployment)
     functionName: 'admin',
     blockNumber,
   })
+}
+
+
+export async function readV3Access(client: V3Client, deployment: V3Deployment, account: Address) {
+  const blockNumber = await client.getBlockNumber()
+  await validateV3Deployment(client, deployment, blockNumber)
+  const owner = await client.readContract({
+    address: deployment.address, abi: universalRewardsAbi, functionName: 'admin', blockNumber,
+  })
+  if (await canManageV3(client, deployment, account, owner, blockNumber)) return true
+  const authority = deployment.authority?.access.address
+  return Boolean(authority && isAddressEqual(account, await client.readContract({
+    address: authority, abi: operatorAccessAbi, functionName: 'pendingOwner', blockNumber,
+  })))
+}
+
+async function validateV312Authority(client: V3Client, deployment: V3Deployment, blockNumber?: bigint) {
+  const { authority, treasury } = deployment
+  if (!authority || !treasury) throw new Error('The V3.12 authority graph is missing.')
+  const { access, registry, planner } = authority
+  await Promise.all(Object.values(authority).map(async ({ address, runtimeHash }) => {
+    const code = await client.getCode({ address, blockNumber })
+    if (!code || keccak256(code).toLowerCase() !== runtimeHash.toLowerCase()) {
+      throw new Error('A V3.12 authority component runtime could not be verified.')
+    }
+  }))
+  const ledger = deployment.address
+  const read = (address: Address, functionName: 'access' | 'admin' | 'treasury' | 'registry' | 'planner' | 'swapAdapter') =>
+    client.readContract({ address, abi: authorityRelationshipAbi, functionName, blockNumber })
+  const authorityRead = (functionName: 'owner' | 'ledger' | 'vault') =>
+    client.readContract({ address: access.address, abi: operatorAccessAbi, functionName, blockNumber })
+  const owner = await authorityRead('owner')
+  const checks = [
+    [authorityRead('ledger'), ledger], [authorityRead('vault'), treasury.address],
+    ...[ledger, treasury.address, registry.address, planner.address]
+      .map((address) => [read(address, 'access'), access.address] as const),
+    ...[ledger, registry.address, planner.address].map((address) => [read(address, 'admin'), owner] as const),
+    [read(ledger, 'treasury'), owner],
+    [client.readContract({ address: treasury.address, abi: treasuryVaultAbi, functionName: 'owner', blockNumber }), owner],
+    ...[ledger, treasury.address, planner.address].map((address) => [read(address, 'registry'), registry.address] as const),
+    [read(ledger, 'swapAdapter'), planner.address], [read(treasury.address, 'planner'), planner.address],
+  ] as const
+  await Promise.all(checks.map(async ([actual, expected]) => {
+    if (!isAddressEqual(await actual, expected)) throw new Error('The V3.12 authority relationship could not be verified.')
+  }))
 }

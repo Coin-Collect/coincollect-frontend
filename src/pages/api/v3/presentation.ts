@@ -2,7 +2,8 @@ import { mkdirSync, renameSync, unlinkSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { randomBytes } from 'crypto'
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { isHex } from 'viem'
+import { isAddress, isHex } from 'viem'
+import { canManageV3 } from 'features/universalRewards/operatorAccess'
 import { universalRewardsAbi } from 'features/universalRewards/abi'
 import {
   localPresentationMessage,
@@ -40,7 +41,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     res.setHeader('Allow', 'GET, POST')
     return res.status(405).end()
   }
-  const { poolId, revision, issuedAt, signature, presentation } = req.body ?? {}
+  const { poolId, revision, issuedAt, signature, presentation, author } = req.body ?? {}
   const id = parseV3PoolId(poolId)
   if (
     !id ||
@@ -69,14 +70,17 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       client.readContract({ ...ledger, functionName: 'poolCount' }),
     ])
     if (id > total) return res.status(404).json({ error: 'This pool does not exist on the local ledger.' })
+    const signer = deployment.authority && typeof author === 'string' && isAddress(author) ? author : admin
     const signed = await client
       .verifyMessage({
-        address: admin,
+        address: signer,
         message: localPresentationMessage(deployment, record, revision, issuedAt),
         signature,
       })
       .catch(() => false)
-    if (!signed) return res.status(403).json({ error: 'The current V3 operator signature is required.' })
+    if (!signed || !(await canManageV3(client, deployment, signer, admin))) {
+      return res.status(403).json({ error: 'A current V3 Operator or Owner signature is required.' })
+    }
 
     // Keep the compare and replacement together after async signature verification.
     const document = read()

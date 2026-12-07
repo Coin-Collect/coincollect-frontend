@@ -15,7 +15,7 @@ import { universalRewardsAbi } from './abi'
 import { useV3Action, useV3Query, useV3Wallet } from './hooks'
 import { v3PoolTypeLabels } from './metadata'
 import { isV3ClaimExpired, shortAmount } from './presentation'
-import { createV3Client, getV3Deployments, type V3Client, type V3Deployment } from './runtime'
+import { createV3Client, getV3Deployments, readV3Access, type V3Client, type V3Deployment } from './runtime'
 import {
   buildV3Preview,
   createV3FundedPool,
@@ -34,6 +34,8 @@ import V3StudioDashboard from './V3StudioDashboard'
 import V3EconomicPreflight from './V3EconomicPreflight'
 import V3StudioPool, { type V3StudioPreviewProps } from './V3StudioPool'
 import V3Treasury from './V3Treasury'
+import V3TeamAccess from './V3TeamAccess'
+import { assertOperatorSpending, canManageV3, operatorAccessAbi, operatorIsUnlimited, readOperatorSpending } from './operatorAccess'
 import V3WalletError from './V3WalletError'
 import {
   FundingDisclosure,
@@ -218,9 +220,20 @@ function FundingPanel({
     view && !view.treasuryBacked && selectedAmount !== undefined
       ? fundingBalanceIssue(view, selectedAmount, payNative)
       : undefined
+  const loadAllowance = useCallback(async () => {
+    if (!view?.treasuryBacked || !account) return undefined
+    return readOperatorSpending(client, deployment, account, view.token.address)
+  }, [account, client, deployment, view])
+  const allocationAllowance = useV3Query(
+    deployment.authority && account && view?.treasuryBacked ? `${deployment.address}:${account}:${view.token.address}:budget` : '',
+    loadAllowance,
+    15_000,
+  )
+  const exceedsAllowance = selectedAmount !== undefined && allocationAllowance.data !== undefined
+    && selectedAmount > allocationAllowance.data.remaining
   const depositBudget = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (!view || view.token.decimals === null || locked || fundingLock.current || ended) return
+    if (!view || view.token.decimals === null || locked || fundingLock.current || ended || exceedsAllowance) return
     const form = event.currentTarget
     fundingLock.current = true
     setFunding(true)
@@ -235,13 +248,17 @@ function FundingPanel({
         throw new Error('The available budget changed. Review the updated amount before funding.')
       }
       if (fresh.treasuryBacked) {
+        if (account) await assertOperatorSpending(client, deployment, account, [{ token: fresh.token.address, ceiling: amount }])
         setPurpose('Reserve additional funding from treasury')
         const data = encodeFunctionData({
           abi: universalRewardsAbi,
           functionName: 'allocateTreasuryBudget',
           args: [poolId, amount],
         })
-        if (await transaction.run({ to: deployment.address, data })) setDeposit(undefined)
+        if (await transaction.run({ to: deployment.address, data })) {
+          setDeposit(undefined)
+          allocationAllowance.refresh()
+        }
         return
       }
       const issue = fundingBalanceIssue(fresh, amount, payNative)
@@ -306,6 +323,15 @@ function FundingPanel({
                   </dd>
                 </div>
                 <div>
+                  {allocationAllowance.data && !operatorIsUnlimited(allocationAllowance.data.remaining) && view.token.decimals != null && (
+                    <>
+                      <dt>Your remaining allowance</dt>
+                      <dd>{formatUnits(allocationAllowance.data.remaining, view.token.decimals)} {view.token.symbol}</dd>
+                      {selectedAmount !== undefined && !exceedsAllowance && (
+                        <><dt>Remaining after allocation</dt><dd>{formatUnits(allocationAllowance.data.remaining - selectedAmount, view.token.decimals)} {view.token.symbol}</dd></>
+                      )}
+                    </>
+                  )}
                   <dt>{view.treasuryBacked ? 'Reserved from Treasury' : 'Deposited from wallet'}</dt>
                   <dd>
                     {shortAmount(view.pool.funding.deposited, view.token.decimals)} {view.token.symbol}
@@ -371,6 +397,7 @@ function FundingPanel({
                       </label>
                     </FundingMethod>
                   )}
+                  {exceedsAllowance && <V3Error role="alert">This exceeds your remaining Treasury allowance.</V3Error>}
                   {balanceIssue ? (
                     <V3Error role="status" id="v3-deposit-help">
                       {balanceIssue}
@@ -406,7 +433,7 @@ function FundingPanel({
                   </FundingDisclosure>
                   <V3Button
                     type="submit"
-                    disabled={locked || view.token.decimals === null || Boolean(balanceIssue)}
+                    disabled={locked || view.token.decimals === null || Boolean(balanceIssue) || exceedsAllowance}
                     aria-describedby="v3-deposit-help"
                   >
                     {funding
@@ -598,10 +625,21 @@ type V3StudioProps = {
 export default function V3Studio(props: V3StudioProps) {
   const deployments = useMemo(getV3Deployments, [])
   const [selected, setSelected] = useState<string>()
+  const { address: connected } = useAccount()
+  const loadDeployment = useCallback(async () => {
+    const preferred = deployments.find((item) => item.primary)
+    if (!connected || !deployments.some((item) => item.authority)) return preferred
+    const client = createV3Client()
+    const matches = await Promise.all(deployments.map((item) =>
+      readV3Access(client, item, connected).catch(() => false),
+    ))
+    return (preferred && matches[deployments.indexOf(preferred)] ? preferred : deployments[matches.indexOf(true)]) ?? preferred
+  }, [connected, deployments])
+  const accessible = useV3Query(connected && !selected ? `studio-deployment:${connected}` : '', loadDeployment)
   const chooser = useRef<HTMLSelectElement>(null)
   const deploymentLabel = useId()
   const deployment = selected === undefined
-    ? deployments.find((entry) => entry.primary || entry.id === undefined)
+    ? accessible.data ?? deployments.find((entry) => entry.primary || entry.id === undefined)
     : deployments.find((entry) => entry.id === selected)
   const deploymentChooser = deployments.length > 1 && (
     <V3Field>
@@ -625,6 +663,40 @@ export default function V3Studio(props: V3StudioProps) {
   return <V3StudioWorkspace key={deployment?.address} {...props} deployment={deployment} deploymentChooser={deploymentChooser} />
 }
 
+function DraftAllowance({ client, deployment, account, asset, amount }: {
+  client: V3Client
+  deployment: V3Deployment
+  account?: Address
+  asset: V3StudioSnapshot['supported'][number]
+  amount: string
+}) {
+  const load = useCallback(() => account ? readOperatorSpending(client, deployment, account, asset.address)
+    : Promise.resolve(undefined), [account, asset.address, client, deployment])
+  const allowance = useV3Query(account ? `${deployment.address}:${account}:${asset.address}:draft` : '', load, 15_000)
+  if (!allowance.data || asset.decimals === null || operatorIsUnlimited(allowance.data.remaining)) return null
+  const { remaining } = allowance.data
+  let commitment = 0n
+  try {
+    if (amount.trim()) commitment = parseV3Amount(amount, asset.decimals, `${asset.symbol} allocation`)
+  } catch {
+    // The pool review reports invalid amount syntax before signing.
+  }
+  return (
+    <small aria-live="polite">
+      Your remaining allowance · {formatUnits(remaining, asset.decimals)} {asset.symbol}
+      {commitment > remaining ? <><br />This allocation exceeds your allowance.</>
+        : commitment > 0n ? <><br />After allocation · {formatUnits(remaining - commitment, asset.decimals)} {asset.symbol}</> : null}
+    </small>
+  )
+}
+
+function previewCommitments(preview: V3Preview) {
+  if (preview.kind === 'direct') return preview.rewards.map(({ token, cap }) => ({ token, ceiling: cap }))
+  return preview.treasuryFunded
+    ? [{ token: preview.fundingAsset.address, ceiling: preview.funding.budget }]
+    : []
+}
+
 function V3StudioWorkspace({
   connect,
   Composer,
@@ -641,7 +713,7 @@ function V3StudioWorkspace({
   const { switchChain } = useSwitchChain()
   const [draft, setDraft] = useState<V3StudioDraft>(defaultDraft)
   const [preview, setPreview] = useState<V3Preview>()
-  const [mode, setMode] = useState<'dashboard' | 'create' | 'treasury' | bigint>('dashboard')
+  const [mode, setMode] = useState<'dashboard' | 'create' | 'treasury' | 'team' | bigint>('dashboard')
   const [savedPresentations, setSavedPresentations] = useState<{
     document: V3PresentationDocument
     checkedAt: number
@@ -658,14 +730,29 @@ function V3StudioWorkspace({
   }, [client, deployment])
   const studio = useV3Query(deployment?.address ?? '', loadStudio, 30_000)
   const treasuryWorkspace = mode === 'treasury' && Boolean(studio.data?.treasury?.v36)
-  const allowed = Boolean(account && studio.data && isAddressEqual(account, studio.data.admin))
+  const owner = Boolean(account && studio.data && isAddressEqual(account, studio.data.admin))
+  const authorityAddress = deployment?.authority?.access.address
+  const studioOwner = studio.data?.admin
+  const loadAccess = useCallback(async () => {
+    if (!deployment || !authorityAddress || !account || !studioOwner) return undefined
+    const blockNumber = await client.getBlockNumber()
+    const [canOperate, pendingOwner] = await Promise.all([
+      canManageV3(client, deployment, account, studioOwner, blockNumber),
+      client.readContract({ address: authorityAddress, abi: operatorAccessAbi, functionName: 'pendingOwner', blockNumber }),
+    ])
+    return { canOperate, nominated: isAddressEqual(account, pendingOwner) }
+  }, [account, authorityAddress, client, deployment, studioOwner])
+  const access = useV3Query(authorityAddress && account && studioOwner ? `${authorityAddress}:${account}:${studioOwner}` : '', loadAccess, 10_000)
+  const allowed = owner || Boolean(authorityAddress && account && access.data?.canOperate)
+  const canViewTeam = owner || Boolean(access.data?.nominated)
+  const refreshAccess = () => { studio.refresh(); access.refresh() }
   const treasuryOwner = Boolean(account && studio.data?.treasury && isAddressEqual(account, studio.data.treasury.owner))
   const fundingSource = draft.fundingSource ?? (studio.data?.treasury ? 'treasury' : 'wallet')
   const budgetToken = studio.data?.supported.find(
     ({ address }) => address.toLowerCase() === draft.fundAsset.toLowerCase(),
   )
   const directFunding = fundingSource === 'direct'
-  const directAvailable = Boolean(studio.data?.treasury?.directRewards && treasuryOwner)
+  const directAvailable = Boolean(studio.data?.treasury?.directRewards && (treasuryOwner || (deployment?.authority && allowed)))
   const conversionRewards =
     budgetToken && !directFunding
       ? draft.rewards
@@ -722,6 +809,7 @@ function V3StudioWorkspace({
     setReviewing(true)
     try {
       const planned = await buildV3Preview(client, deployment, { ...draft, fundingSource })
+      if (account) await assertOperatorSpending(client, deployment, account, previewCommitments(planned))
       setPreview(planned)
       window.requestAnimationFrame(() => reviewHeading.current?.focus())
     } catch (error) {
@@ -746,9 +834,15 @@ function V3StudioWorkspace({
 
   const create = async () => {
     if (!deployment || !preview || !account || !writeAllowed || locked) return
-    if (!isAddressEqual(account, preview.admin)) return
-    const receipt = await transaction.run(createV3FundedPool(deployment, preview))
-    if (receipt) confirmCreated(receipt)
+    setReviewError('')
+    try {
+      if (!(await canManageV3(client, deployment, account, preview.admin))) throw new Error('This wallet no longer has operator access.')
+      await assertOperatorSpending(client, deployment, account, previewCommitments(preview))
+      const receipt = await transaction.run(createV3FundedPool(deployment, preview))
+      if (receipt) confirmCreated(receipt)
+    } catch (error) {
+      setReviewError(describeV3Error(error))
+    }
   }
 
   return (
@@ -756,17 +850,18 @@ function V3StudioWorkspace({
       <V3Section aria-label={treasuryWorkspace ? 'V3 Treasury workspace' : 'Pool Studio V3'}>
         <StudioBar>
           <div>
-            <h1 ref={mode === 'dashboard' || treasuryWorkspace ? workspace : undefined} tabIndex={-1}>
-              {treasuryWorkspace ? 'Central Treasury' : 'Pool Studio V3'}
+            <h1 ref={mode === 'dashboard' || mode === 'team' || treasuryWorkspace ? workspace : undefined} tabIndex={-1}>
+              {treasuryWorkspace ? 'Central Treasury' : mode === 'team' ? 'Team & Access' : 'Pool Studio V3'}
             </h1>
             <V3Muted>
               {treasuryWorkspace
                 ? 'Manage the assets that fund your reward pools.'
-                : 'Create and manage your NFT reward pools.'}
+                : mode === 'team' ? 'Manage the wallets that operate this deployment.' : 'Create and manage your NFT reward pools.'}
+              {authorityAddress && allowed && !owner && <><br />Connected as Operator</>}
             </V3Muted>
           </div>
           <V3Actions>
-            {treasuryWorkspace && (
+            {(treasuryWorkspace || mode === 'team') && (
               <V3Button type="button" $secondary onClick={() => navigate('dashboard')}>
                 Back to pools
               </V3Button>
@@ -775,6 +870,9 @@ function V3StudioWorkspace({
               <V3Button type="button" $secondary onClick={() => navigate('treasury')}>
                 Treasury
               </V3Button>
+            )}
+            {authorityAddress && canViewTeam && mode === 'dashboard' && (
+              <V3Button type="button" $secondary onClick={() => navigate('team')}>Team &amp; Access</V3Button>
             )}
             {allowed && mode === 'dashboard' && (
               <V3Button type="button" disabled={locked} onClick={() => navigate('create')}>
@@ -795,10 +893,10 @@ function V3StudioWorkspace({
             </V3Button>
           </V3Actions>
         )}
-        {account && studio.data && !allowed && mode !== 'treasury' && (
+        {account && studio.data && !allowed && !canViewTeam && !access.loading && mode !== 'treasury' && (
           <V3Card aria-label="CoinCollect admin wallet required">
             <div>
-              <h2>Connect the CoinCollect admin wallet</h2>
+              <h2>{authorityAddress ? 'Connect an authorized wallet' : 'Connect the CoinCollect admin wallet'}</h2>
               <V3Muted role="status">
                 Connected account · <code>{account}</code>
                 <br />
@@ -840,10 +938,15 @@ function V3StudioWorkspace({
               onChange={studio.refresh}
               getWallet={getWallet}
               rightNetwork={chainId === deployment.chainId}
+              operational={allowed}
             />
           </>
         )}
-        {allowed && deployment && studio.data && mode !== 'treasury' && (
+        {mode === 'team' && canViewTeam && deployment && account && studio.data && (
+          <V3TeamAccess client={client} deployment={deployment} studio={studio.data} account={account}
+            getWallet={getWallet} rightNetwork={chainId === deployment.chainId} refresh={refreshAccess} />
+        )}
+        {allowed && deployment && studio.data && mode !== 'treasury' && mode !== 'team' && (
           <>
             <div hidden={mode !== 'dashboard'}>
               <V3StudioDashboard
@@ -966,6 +1069,8 @@ function V3StudioWorkspace({
                                       Available in Treasury ·{' '}
                                       {shortAmount(asset.balance?.available ?? ZERO, asset.decimals)} {asset.symbol}
                                     </small>
+                                    {authorityAddress && !owner && <DraftAllowance client={client} deployment={deployment}
+                                      account={account} asset={asset} amount={draft.directRewardAmounts?.[key] ?? ''} />}
                                   </V3Field>
                                 )
                               })}
@@ -979,6 +1084,8 @@ function V3StudioWorkspace({
                           )}
                           {fundingSource === 'treasury' && (
                             <>
+                              {authorityAddress && !owner && budgetToken && <DraftAllowance client={client}
+                                deployment={deployment} account={account} asset={budgetToken} amount={draft.budget} />}
                               <V3Field>
                                 Purchase strategy
                                 <select

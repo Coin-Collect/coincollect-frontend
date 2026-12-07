@@ -183,6 +183,7 @@ export default function V3Treasury({
   onChange,
   getWallet,
   rightNetwork,
+  operational,
 }: {
   client: V3Client
   deployment: V3Deployment
@@ -191,6 +192,7 @@ export default function V3Treasury({
   onChange: () => void
   getWallet: Parameters<typeof useV3Action>[2]
   rightNetwork: boolean
+  operational?: boolean
 }) {
   const [asset, setAsset] = useState('')
   const [operation, setOperation] = useState<TreasuryOperation>('deposit')
@@ -206,7 +208,8 @@ export default function V3Treasury({
   const treasuryAddress = treasury?.address
   const selected = studio.supported.find((token) => token.address === asset) ?? studio.supported[0]
   const owner = Boolean(account && treasury && isAddressEqual(account, treasury.owner))
-  const locked = !owner || !rightNetwork || action.busy || action.unconfirmed || submitting
+  const canMove = owner || Boolean(deployment.authority && operational)
+  const locked = !canMove || !rightNetwork || action.busy || action.unconfirmed || submitting
   const validNative = selected && isAddressEqual(selected.address, studio.wrappedNative)
   const load = useCallback(() => readV3Catalogue(client, deployment, offset, true), [client, deployment, offset])
   const liabilities = useV3Query(treasury ? `${treasury.address}:liabilities:${offset}` : '', load, 45_000)
@@ -251,7 +254,7 @@ export default function V3Treasury({
   }
 
   const changeOperation = (next: TreasuryOperation) => {
-    if (next === operation) return
+    if (next === operation || (next === 'withdraw' && !owner)) return
     setOperation(next)
     setAmount('')
     setNative(false)
@@ -259,6 +262,7 @@ export default function V3Treasury({
   }
 
   const changePause = async () => {
+    if (!owner) return
     const data = encodeFunctionData({ abi: treasuryVaultAbi, functionName: 'setPaused', args: [!treasury.paused] })
     if (await action.run({ to: treasury.address, data })) refresh()
   }
@@ -273,6 +277,7 @@ export default function V3Treasury({
       const value = parseV3Amount(amount, selected.decimals, 'treasury amount')
       const payNative = native && validNative && operation === 'deposit'
       if (operation === 'withdraw' || operation === 'withdraw-native') {
+        if (!owner) throw new Error('Only the Owner can withdraw Treasury funds.')
         if (value > (selected.balance?.available ?? ZERO))
           throw new Error('This amount exceeds available treasury funds.')
       } else if (!selected.canDeposit) {
@@ -287,7 +292,7 @@ export default function V3Treasury({
           }),
           client.readContract({ address: selected.address, abi: erc20Abi, functionName: 'balanceOf', args: [account] }),
         ])
-        if (value > balance) throw new Error('The treasury owner does not have enough of this token.')
+        if (value > balance) throw new Error('Your wallet does not have enough of this token.')
         if (allowance < value) {
           const data = encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [treasury.address, value] })
           if (!(await action.run({ to: selected.address, data }))) return
@@ -406,7 +411,7 @@ export default function V3Treasury({
   const withdraw = operation === 'withdraw'
   const withdrawNative = withdraw && native && validNative
   const transfer =
-    owner && selected ? (
+    canMove && selected ? (
       <TransferForm onSubmit={submit} aria-label="Manage available treasury assets">
         <V3Field>
           Asset
@@ -669,7 +674,8 @@ export default function V3Treasury({
           action={action}
           refresh={refresh}
           locked={locked}
-          operation={operation}
+          canMove={canMove}
+          operation={!owner && operation === 'withdraw' ? 'deposit' : operation}
           onOperationChange={changeOperation}
           selectedAsset={selected?.address}
           onSelectAsset={selectAsset}

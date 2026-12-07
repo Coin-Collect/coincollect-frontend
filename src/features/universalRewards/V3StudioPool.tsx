@@ -116,7 +116,7 @@ export default function V3StudioPool({
     const response = await fetch(v3DeploymentPath('/api/v3/presentation', deployment), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...record, revision, issuedAt, signature, presentation }),
+      body: JSON.stringify({ ...record, revision, issuedAt, signature, presentation, author: account }),
     })
     const body = await response.json()
     if (!response.ok) {

@@ -1,3 +1,4 @@
+import { assertOperatorSpending } from './operatorAccess'
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
 import styled from 'styled-components'
 import {
@@ -749,6 +750,7 @@ function Swap({ client, deployment, treasury, studio, account, locked, action, r
     invalidate()
     try {
       const value = parseV3Amount(amount, sell.decimals, 'swap amount')
+      if (account) await assertOperatorSpending(client, deployment, account, [{ token: sell.address, ceiling: value }])
       if (value > (sell.balance?.available ?? ZERO))
         throw new Error('This amount exceeds the available Treasury balance.')
       const requestedAt = Date.now()
@@ -776,6 +778,7 @@ function Swap({ client, deployment, treasury, studio, account, locked, action, r
     if (!quoteDetails || busy || !sell || !buy) return
     const receipt = await action.runMany(async () => {
       try {
+        if (account) await assertOperatorSpending(client, deployment, account, [{ token: sell.address, ceiling: quoteDetails.amount }])
         await revalidateTreasuryQuote(client, treasury.v36.planner, quoteDetails)
       } catch (error) {
         setQuote(undefined)
@@ -953,12 +956,14 @@ export default function V36Treasury({
   onSelectAsset,
   transfer,
   status,
+  canMove,
   pause,
   reserves,
   activity,
   ...props
 }: Props & {
   operation: TreasuryOperation
+  canMove?: boolean
   onOperationChange: (value: TreasuryOperation) => void
   selectedAsset?: Address
   onSelectAsset: (address: Address) => void
@@ -1004,7 +1009,7 @@ export default function V36Treasury({
       <WorkspaceHeader>
         <TreasuryTabs
           id={tabId}
-          tabs={sections}
+          tabs={owner ? sections : sections.filter(({ value }) => value !== 'settings')}
           label="Treasury sections"
           active={section}
           pointer={sectionPointer}
@@ -1065,7 +1070,7 @@ export default function V36Treasury({
                           type="button"
                           aria-label={`Select ${token.symbol}`}
                           aria-pressed={token.address === selectedAsset}
-                          disabled={!owner || props.locked}
+                          disabled={!canMove || props.locked}
                           onClick={() => {
                             onSelectAsset(token.address)
                             if (operation === 'swap') onOperationChange('deposit')
@@ -1118,11 +1123,11 @@ export default function V36Treasury({
                   <p>Between your wallet, Treasury and approved assets.</p>
                 </div>
               </PanelHeading>
-              {owner ? (
+              {canMove ? (
                 <>
                   <TreasuryTabs
                     id={operationId}
-                    tabs={operations}
+                    tabs={owner ? operations : operations.filter(({ value }) => value !== 'withdraw')}
                     label="Treasury transactions"
                     active={operation}
                     compact
@@ -1132,7 +1137,7 @@ export default function V36Treasury({
                       onOperationChange(value)
                     }}
                   />
-                  {(['deposit', 'withdraw'] as const).map((value) => (
+                  {(['deposit', 'withdraw'] as const).filter((value) => value !== 'withdraw' || owner).map((value) => (
                     <TabPanel key={value} role="tabpanel" {...operationPanel(value)}>
                       {operation === value && transfer}
                     </TabPanel>

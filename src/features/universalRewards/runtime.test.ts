@@ -1,6 +1,7 @@
 import { getAddress, keccak256, type Hex } from 'viem'
 import { parseV3DeploymentRegistry, validateV3Deployment, v3DeploymentPath, type V3Client, type V3Deployment } from './runtime'
 import linksV311 from './linksV311.json'
+import linksV312 from './linksV312.json'
 
 const hash = ('0x' + 'ab'.repeat(32)) as `0x${string}`
 const address = (number: number) => getAddress('0x' + number.toString(16).padStart(40, '0'))
@@ -87,4 +88,20 @@ test('verifies both direct and transitive link offsets at the same block as Trea
   expect(getCode.mock.calls.every(([{ blockNumber }]) => blockNumber === 100n)).toBe(true)
   runtimes[addresses.DirectPositionsV311] = '0x12'
   await expect(validateV3Deployment(client, configured())).rejects.toThrow('linked address mismatch')
+})
+
+test('requires V3.12 authority components in addition to all linked libraries', () => {
+  const team = entry('v3.12', 4)
+  const libraries = Object.fromEntries(Object.keys(linksV312).filter((name) => name !== 'UniversalRewardsV312')
+    .map((name, index) => [name, { address: address(30 + index), runtimeHash: hash }]))
+  const authority = {
+    access: { address: address(50), runtimeHash: hash },
+    registry: { address: address(51), runtimeHash: hash },
+    planner: { address: address(52), runtimeHash: hash },
+  }
+  const parse = (value: object) => parseV3DeploymentRegistry(JSON.stringify([value, current]), defaultDeployment)
+  expect(() => parse({ ...team, libraries })).toThrow('authority registry')
+  expect(() => parse({ ...team, libraries, authority: { ...authority, planner: authority.access } }))
+    .toThrow('Duplicate V3.12')
+  expect(parse({ ...team, libraries, authority })[0].authority).toEqual(authority)
 })

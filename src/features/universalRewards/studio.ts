@@ -24,6 +24,8 @@ const ZERO = BigInt(0)
 const BPS = BigInt(10_000)
 const collectionAbi = parseAbi(['function supportsInterface(bytes4 interfaceId) view returns (bool)'])
 const directTreasuryAbi = parseAbi(['function DIRECT_TREASURY_REWARDS() view returns (bool)'])
+import { operatorAccessAbi } from './operatorAccess'
+
 const versionAbi = parseAbi(['function VERSION() view returns (string)'])
 const legacyCreateAbi = parseAbi([
   'struct LegacyPoolConfig { uint64 start; uint64 end; uint8 threshold; uint8 maxWallets; uint8 maxNftsPerWallet; string metadataURI; }',
@@ -177,7 +179,7 @@ export async function readV3Studio(client: V3Client, deployment: V3Deployment) {
     treasury,
     supported,
     capacity,
-    supportsStartNow: version === '3.10.0' || version === '3.11.0',
+    supportsStartNow: version === '3.10.0' || version === '3.11.0' || version === '3.12.0',
     timestamp: block.timestamp,
     blockNumber: block.number,
   }
@@ -322,6 +324,10 @@ export async function inspectStudioCollection(
     supports('0xffffffff'),
   ])
   if (!invalidInterface && supports721) {
+    const authority = deployment.authority?.access.address
+    if (authority && !(await client.readContract({
+      address: authority, abi: operatorAccessAbi, functionName: 'collectionApproved', args: [collection], blockNumber,
+    }))) throw new Error('The Owner must approve this ERC-721 collection in Team & Access.')
     return { sourceChainId, collection, maxUnits: 1, standard: 721, label: 'Polygon ERC-721 · direct ownership check' }
   }
   if (!invalidInterface && supports1155) {
