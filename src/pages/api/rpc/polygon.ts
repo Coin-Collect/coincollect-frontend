@@ -1,5 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
-import { isLocalForkMode } from 'config/localFork'
+import { getPolygonRuntimeChainId, isLocalForkMode } from 'config/localFork'
 import { polygonReadRpcUrls } from 'config/polygonReadRpc'
 
 const UPSTREAM_TIMEOUT_MS = 8_000
@@ -66,6 +66,14 @@ function matchesResponse(payload: unknown, ids: Set<RpcId>, batch: boolean): boo
   )
 }
 
+function isThrottled(payload: unknown) {
+  const items = Array.isArray(payload) ? payload : [payload]
+  return items.some((item) => {
+    const error: unknown = item.error
+    return isObject(error) && (error.code === -32005 || error.code === 429)
+  })
+}
+
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST')
@@ -82,11 +90,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (ids.size !== calls.length) return res.status(400).json({ error: 'Duplicate JSON-RPC request IDs.' })
   const requests = calls.map(({ jsonrpc, id, method, params }) => ({ jsonrpc, id, method, params }))
   const requestBody = JSON.stringify(isBatch ? requests : requests[0])
+  const chainIdCalls = new Set(requests.filter(({ method }) => method === 'eth_chainId').map(({ id }) => id))
   res.setHeader('Cache-Control', 'no-store')
   res.setHeader('X-Content-Type-Options', 'nosniff')
   let lastError = isLocalForkMode
     ? 'Local Polygon fork RPC is unavailable; no remote fallback is allowed.'
     : 'Polygon RPC upstream unavailable.'
+  let throttled: unknown
 
   for (const upstream of UPSTREAMS) {
     const controller = new AbortController()
@@ -102,8 +112,20 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       })
       if (response.ok) {
         const payload: unknown = await response.json()
-        if (matchesResponse(payload, ids, isBatch)) return res.status(200).json(payload)
-        lastError = 'Polygon RPC returned an invalid JSON-RPC response.'
+        if (!matchesResponse(payload, ids, isBatch)) {
+          lastError = 'Polygon RPC returned an invalid JSON-RPC response.'
+          continue
+        }
+        const items = Array.isArray(payload) ? payload : [payload]
+        const wrongChain = items.some((item) => chainIdCalls.has(item.id) && Object.hasOwn(item, 'result') && (
+          typeof item.result !== 'string' || !/^0x[\da-f]+$/i.test(item.result) || Number(item.result) !== getPolygonRuntimeChainId()
+        ))
+        if (wrongChain) {
+          lastError = 'Polygon RPC returned the wrong chain ID.'
+          continue
+        }
+        if (!isThrottled(payload)) return res.status(200).json(payload)
+        throttled ??= payload
         continue
       }
 
@@ -115,7 +137,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
   }
 
-  return res.status(502).json({ error: lastError })
+  return throttled ? res.status(200).json(throttled) : res.status(502).json({ error: lastError })
 }
 
 export const config = {

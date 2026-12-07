@@ -43,8 +43,38 @@ it('returns correlated batch results and preserves an RPC error', async () => {
   const batch = [{ jsonrpc: '2.0', id: 'block', error: { code: -32000, message: 'Unavailable' } }, result]
   fetchMock.mockResolvedValueOnce({ ok: true, json: async () => batch })
   const res = await send([call, otherCall])
+  expect(fetchMock).toHaveBeenCalledTimes(1)
   expect(res.status).toHaveBeenCalledWith(200)
   expect(res.json).toHaveBeenCalledWith(batch)
+})
+
+it('retries a read batch on another upstream when an RPC limit is returned with HTTP 200', async () => {
+  const blockCall = { ...call, id: 2, method: 'eth_blockNumber' }
+  const limited = { jsonrpc: '2.0', id: 2, error: { code: -32005, message: 'Limit exceeded' } }
+  const block = { jsonrpc: '2.0', id: 2, result: '0x100' }
+  fetchMock
+    .mockResolvedValueOnce({ ok: true, json: async () => [result, limited] })
+    .mockResolvedValueOnce({ ok: true, json: async () => [block, result] })
+  const res = await send([call, blockCall])
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(res.json).toHaveBeenCalledWith([block, result])
+})
+
+it('keeps valid partial results if no other upstream can lift the rate limit', async () => {
+  const blockCall = { ...call, id: 2, method: 'eth_blockNumber' }
+  const batch = [result, { jsonrpc: '2.0', id: 2, error: { code: 429, message: 'Rate limit' } }]
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => batch }).mockResolvedValue({ ok: false, status: 429 })
+  const res = await send([call, blockCall])
+  expect(fetchMock.mock.calls.length).toBeGreaterThan(1)
+  expect(res.json).toHaveBeenCalledWith(batch)
+})
+
+it('never returns a chain ID for a different network', async () => {
+  fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ ...result, result: '0x1' }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => result })
+  const res = await send(call)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(res.json).toHaveBeenCalledWith(result)
 })
 
 it.each<unknown[]>([

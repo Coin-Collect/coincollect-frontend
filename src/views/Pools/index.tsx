@@ -264,9 +264,6 @@ const Pools: React.FC = () => {
             <Heading scale="md" color="text">
               {t('Just stake some tokens to earn.')}
             </Heading>
-            <Heading scale="md" color="text">
-              {t('High APR, low risk.')}
-            </Heading>
           </Flex>
           <Flex flex="1" height="fit-content" justifyContent="center" alignItems="center" mt={['24px', null, '0']}>
             <HelpButton />
