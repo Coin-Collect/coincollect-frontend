@@ -1,14 +1,20 @@
-import { readManagedCollection } from 'features/universalRewards/managedNfts'
+import { readManagedAdapter, readManagedCollection } from 'features/universalRewards/managedNfts'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import BigNumber from 'bignumber.js'
 import { AddIcon, ChevronRightIcon, CloseIcon, Flex } from '@pancakeswap/uikit'
 import { getAddress, isAddress, isAddressEqual, parseAbi, zeroAddress, type Address } from 'viem'
 import { poolArtworkRegistry } from 'features/nftPoolManager/studio/artworkRegistry'
 import { universalRewardsAbi } from 'features/universalRewards/abi'
-import { preferStudioTokens, studioCollection, studioCollections } from 'features/universalRewards/assetCatalog'
+import {
+  preferStudioTokens,
+  studioCollection,
+  studioCollections,
+  studioTokens,
+} from 'features/universalRewards/assetCatalog'
 import RewardTokenIcon from '../FarmCard/RewardTokenIcon'
 import { useV3Query } from 'features/universalRewards/hooks'
 import { safeArtwork, v3PoolTypeLabels } from 'features/universalRewards/metadata'
+import { operatorAccessAbi } from 'features/universalRewards/operatorAccess'
 import { shortAmount } from 'features/universalRewards/presentation'
 import { adjustRewardShare, equalRewardShares } from 'features/universalRewards/rewardShares'
 import {
@@ -112,6 +118,7 @@ export default function V3FarmCardStudio({
   const [artworkInput, setArtworkInput] = useState('')
   const [artworkError, setArtworkError] = useState('')
   const [collectionFilter, setCollectionFilter] = useState('')
+  const [rewardFilter, setRewardFilter] = useState('')
   const [collectionInput, setCollectionInput] = useState('')
   const [collectionChain, setCollectionChain] = useState('137')
   const [collectionError, setCollectionError] = useState('')
@@ -162,6 +169,7 @@ export default function V3FarmCardStudio({
       setCollectionFilter('')
       setCollectionError('')
     }
+    if (next === 'rewards') setRewardFilter('')
     setPanel(next)
   }
 
@@ -202,6 +210,28 @@ export default function V3FarmCardStudio({
     )
   }, [client, deployment, studio.blockNumber])
   const knownCollections = useV3Query(panel === 'collections' ? deployment.address : '', readCollections)
+  const authority = deployment.authority?.access.address
+  const readCatalogueApprovals = useCallback(async () => {
+    if (!authority) return {}
+    const entries = await Promise.all(studioCollections.filter((rule) => !rule.requiresCompatibility).map(async (rule) => {
+      const collection = getAddress(rule.address)
+      const approved = await client.readContract({
+        address: authority,
+        abi: operatorAccessAbi,
+        functionName: 'collectionApproved',
+        args: [collection],
+        blockNumber: studio.blockNumber,
+      })
+      if (approved || !studio.managedCollections) return [rule.address, approved] as const
+      const adapter = await readManagedAdapter(client, deployment, BigInt(rule.sourceChain), collection, studio.blockNumber)
+      return [rule.address, Boolean(adapter && !isAddressEqual(adapter, zeroAddress))] as const
+    }))
+    return Object.fromEntries(entries)
+  }, [authority, client, deployment, studio.blockNumber, studio.managedCollections])
+  const catalogueApprovals = useV3Query(
+    panel === 'collections' && authority ? `${authority}:collections` : '',
+    readCatalogueApprovals,
+  )
   const [collectionNames, setCollectionNames] = useState<Record<string, string>>({})
   useEffect(() => {
     if (!knownCollections.data) return
@@ -320,8 +350,9 @@ export default function V3FarmCardStudio({
   }
   const toggleReward = (address: Address) => {
     const selected = draft.rewards.map((reward) => reward.address)
-    if (selected.includes(address)) {
-      setRewards(selected.filter((item) => item !== address))
+    const matches = (item: string) => item.toLowerCase() === address.toLowerCase()
+    if (selected.some(matches)) {
+      setRewards(selected.filter((item) => !matches(item)))
     } else if (selected.length < 4) {
       setRewards([...selected, address])
     }
@@ -488,6 +519,7 @@ export default function V3FarmCardStudio({
             <div role="status">
               {checkingCollection && <V3Muted>Checking collection compatibility…</V3Muted>}
               {collectionError && <V3Error id={collectionErrorId}>{collectionError}</V3Error>}
+              {catalogueApprovals.error && <V3Muted>Approval status is unavailable. Selecting a collection will check it again.</V3Muted>}
             </div>
             {draft.collections.map((rule, index) => (
               <V3Fields key={`${rule.sourceChain}:${rule.address}`}>
@@ -526,6 +558,7 @@ export default function V3FarmCardStudio({
             <EditorGrid aria-label="CoinCollect and partner collections">
               {featured.map((rule) => {
                 const selected = isIncluded(rule)
+                const requiresApproval = catalogueApprovals.data?.[rule.address] === false
                 return (
                   <AssetChoice
                     type="button"
@@ -534,6 +567,7 @@ export default function V3FarmCardStudio({
                     disabled={
                       selected ||
                       checkingCollection ||
+                      requiresApproval ||
                       Boolean(rule.requiresCompatibility) ||
                       draft.collections.length >= 16
                     }
@@ -547,6 +581,8 @@ export default function V3FarmCardStudio({
                           ? 'Compatibility required'
                           : selected
                           ? 'Included'
+                          : requiresApproval
+                          ? 'Owner approval required'
                           : `Power ${rule.power}`}
                       </small>
                     </span>
@@ -677,39 +713,61 @@ export default function V3FarmCardStudio({
             </V3Field>
           </>
         )
-      case 'rewards':
+      case 'rewards': {
+        const query = rewardFilter.trim().toLowerCase()
+        const matches = ({ address, name, symbol }: { address: string; name?: string; symbol: string }) =>
+          [address, name, symbol].some((value) => value?.toLowerCase().includes(query))
+        const isSelected = (asset: { address: string }) =>
+          draft.rewards.some(({ address }) => address.toLowerCase() === asset.address.toLowerCase())
+        const available = assets.filter((asset) => (asset.canReward || isSelected(asset)) && matches(asset))
+        const registered = new Set(assets.map(({ address }) => address.toLowerCase()))
+        const unavailable = [
+          ...assets.filter((asset) => !asset.canReward && !isSelected(asset)),
+          ...studioTokens.filter((asset) => !registered.has(asset.address.toLowerCase())),
+        ].filter(matches)
         return (
           <>
+            <V3Field>
+              Search reward tokens
+              <input data-studio-focus type="search" value={rewardFilter} placeholder="Name, symbol or contract address"
+                onChange={(event) => setRewardFilter(event.target.value)} />
+            </V3Field>
             <EditorGrid aria-label="Available reward tokens">
-              {assets
-                .filter((asset) => asset.canReward || draft.rewards.some(({ address }) => address === asset.address))
-                .map((asset) => {
-                  const selected = draft.rewards.some(({ address }) => address === asset.address)
-                  const disabled =
-                    !selected &&
-                    (draft.rewards.length >= 4 ||
-                      (!directFunding && !hasSwap && !!funding && !isAddressEqual(funding.address, asset.address)))
-                  return (
-                    <AssetChoice
-                      key={asset.address}
-                      type="button"
-                      $selected={selected}
-                      aria-pressed={selected}
-                      disabled={disabled}
-                      onClick={() => {
-                        if (!directFunding && !funding && !selected && asset.canDeposit) setFunding(asset.address)
-                        if (directFunding || funding || hasSwap) toggleReward(asset.address)
-                      }}
-                    >
-                      <RewardTokenIcon token={asset.symbol} tokenMeta={asset} size={30} />
-                      <span>
-                        <strong>{asset.symbol}</strong>
-                        <small>{selected ? 'Included' : 'Add reward'}</small>
-                      </span>
-                    </AssetChoice>
-                  )
-                })}
+              {available.map((asset) => {
+                const selected = isSelected(asset)
+                const canFundReward = directFunding || hasSwap ||
+                  (funding ? isAddressEqual(funding.address, asset.address) : asset.canDeposit)
+                return (
+                  <AssetChoice
+                    key={asset.address}
+                    type="button"
+                    $selected={selected}
+                    aria-pressed={selected}
+                    disabled={!selected && (draft.rewards.length >= 4 || !canFundReward)}
+                    onClick={() => {
+                      if (!directFunding && !funding && !selected && asset.canDeposit) {
+                        setFunding(asset.address)
+                        if (!hasSwap || !draft.rewards.length) return
+                      }
+                      toggleReward(asset.address)
+                    }}
+                  >
+                    <RewardTokenIcon token={asset.symbol} tokenMeta={asset} size={30} />
+                    <span>
+                      <strong>{asset.symbol}</strong>
+                      <small>{selected ? 'Included' : 'Add reward'}</small>
+                    </span>
+                  </AssetChoice>
+                )
+              })}
+              {unavailable.map((asset) => (
+                <AssetChoice type="button" key={asset.address} disabled>
+                  <RewardTokenIcon token={asset.symbol} tokenMeta={asset} size={30} />
+                  <span><strong>{asset.symbol}</strong><small>Not enabled for rewards</small></span>
+                </AssetChoice>
+              ))}
             </EditorGrid>
+            {!available.length && !unavailable.length && <V3Muted>No matching tokens.</V3Muted>}
             {!directFunding && !hasSwap && (
               <V3Muted>This deployment funds rewards in the same token as the budget.</V3Muted>
             )}
@@ -801,6 +859,7 @@ export default function V3FarmCardStudio({
               })}
           </>
         )
+      }
       case 'schedule':
         return (
           <>

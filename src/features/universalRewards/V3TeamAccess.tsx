@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import styled from 'styled-components'
 import { formatUnits, getAddress, isAddress, isAddressEqual, keccak256, maxUint256, parseEventLogs, zeroAddress, zeroHash, type Address } from 'viem'
 import { useV3Action, useV3Query } from './hooks'
@@ -10,8 +10,8 @@ import { V3Actions, V3Button, V3Error, V3Field, V3Muted } from './styles'
 
 const Frame = styled.div`
   display: grid;
-  gap: 16px;
-  max-width: 960px;
+  gap: 18px;
+  max-width: 1050px;
   margin: 0 auto;
 `
 const Panel = styled.section`
@@ -28,29 +28,93 @@ const Panel = styled.section`
 `
 const TeamHeading = styled(V3Actions)`
   justify-content: space-between;
-  padding-bottom: 8px;
+  align-items: center;
+  margin: 0;
 `
-const OwnerIdentity = styled.div`
+const OwnerPanel = styled(Panel)`
+  border-inline-start: 4px solid ${({ theme }) => theme.colors.primary};
+  background: linear-gradient(115deg, ${({ theme }) => theme.colors.backgroundAlt}, ${({ theme }) => theme.colors.background});
+`
+const OwnerHeading = styled.div`
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 18px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  > div { flex: 1 1 260px; min-width: 0; }
+`
+const Filters = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: end;
+  gap: 12px;
+  label { flex: 1 1 220px; }
+  > div { display: flex; flex-wrap: wrap; gap: 6px; }
+  @media (max-width: 620px) {
+    > div { width: 100%; }
+    > div > button { flex: 1 0 auto; padding-inline: 6px; font-size: .76rem; }
+  }
+`
+const SmallButton = styled(V3Button)`
+  padding: 8px 13px;
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: .85rem;
+`
+const FilterButton = styled(SmallButton)`
+  &[aria-pressed='false'] { border-color: ${({ theme }) => theme.colors.cardBorder}; }
+`
+const Status = styled.span<{ $active: boolean }>`
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: ${({ theme }) => theme.colors.background};
+  color: ${({ theme, $active }) => $active ? theme.colors.text : theme.colors.textSubtle};
+  border: 1px solid ${({ theme, $active }) => $active ? theme.colors.success : theme.colors.cardBorder};
+  font-size: .76rem;
+  font-weight: 700;
+  &::before {
+    content: '';
+    width: 7px;
+    height: 7px;
+    background: ${({ theme, $active }) => $active ? theme.colors.success : theme.colors.textSubtle};
+    border-radius: 50%;
+  }
+`
+const Settings = styled(Panel)`
+  details + details { border-top: 1px solid ${({ theme }) => theme.colors.cardBorder}; padding-top: 12px; }
+  summary { width: fit-content; min-height: 44px; align-content: center; cursor: pointer; font-weight: 700; }
+  details[open] > p { margin-bottom: 10px; }
+`
+const OwnerIdentity = styled.div`
+  display: grid;
+  gap: 6px;
   strong { font-size: 1rem; }
   code { color: ${({ theme }) => theme.colors.textSubtle}; font-size: .88rem; }
 `
 const Member = styled.div`
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px 16px;
+  gap: 8px 16px;
   padding: 12px 0;
-  > div { flex: 1 1 215px; min-width: 0; }
-  > button { justify-self: end; min-height: 40px; }
   border-bottom: 1px solid ${({ theme }) => theme.colors.cardBorder};
   &:last-child { border-bottom: 0; }
-  code { overflow-wrap: anywhere; font-size: .82rem; }
-  strong { display: block; margin-bottom: 3px; }
+  > div { min-width: 0; }
+  code { display: block; margin: 5px 0 2px; overflow-wrap: anywhere; font-size: .85rem; }
+  @media (max-width: 620px) { grid-template-columns: minmax(0, 1fr); }
+`
+const RowActions = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+`
+const RosterFeedback = styled.div`
+  &:empty { position: absolute; }
 `
 const Sheet = styled.dialog`
   width: min(540px, calc(100vw - 32px));
@@ -100,6 +164,18 @@ type Editor = { account?: Address; revision?: bigint; priorMode?: number; step: 
 type Receipt = Awaited<ReturnType<typeof readV3Receipt>>
 type VerifyAccess = (receipt: Receipt) => Promise<boolean>
 const blank: Editor = { step: 'setup', mode: 1, expires: '', budgets: [] }
+const operatorFilters = ['All', 'Active', 'Inactive', 'Archived'] as const
+const operatorPageSize = 20
+
+function readArchive(key: string): Record<string, string> {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(key) ?? '{}')
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)) return saved
+  } catch {
+    // The roster stays available when browser storage is disabled.
+  }
+  return {}
+}
 
 function expirationText(expiresAt: bigint) {
   if (!expiresAt) return 'No expiration'
@@ -124,7 +200,11 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
   const access = deployment.authority?.access.address
   const owner = isAddressEqual(account, studio.admin)
   const action = useV3Action(client, deployment, getWallet, account)
-  const [offset, setOffset] = useState(0n)
+  const [page, setPage] = useState(0)
+  const [filter, setFilter] = useState<typeof operatorFilters[number]>('All')
+  const [search, setSearch] = useState('')
+  const [archive, setArchive] = useState<{ key: string; entries: Record<string, string> }>()
+  const [rosterFeedback, setRosterFeedback] = useState('')
   const [editor, setEditor] = useState<Editor>(blank)
   const [address, setAddress] = useState('')
   const [budgets, setBudgets] = useState<{ token: string; amount: string }[]>([])
@@ -140,25 +220,40 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
   const [verifying, setVerifying] = useState(false)
   const [needsVerification, setNeedsVerification] = useState(false)
   const title = useId()
+  const archiveKey = `coincollect:team-archive:${deployment.chainId}:${access?.toLowerCase()}:${studio.admin.toLowerCase()}`
+  useEffect(() => {
+    setArchive(owner ? { key: archiveKey, entries: readArchive(archiveKey) } : undefined)
+    setRosterFeedback('')
+  }, [archiveKey, owner])
+
   const locked = !rightNetwork || action.busy || action.unconfirmed || reading || verifying || needsVerification
   const load = useCallback(async () => {
     if (!access) return undefined
     const block = await client.getBlock({ blockTag: 'latest' })
     const contract = { address: access, abi: operatorAccessAbi, blockNumber: block.number }
-    const [[accounts, total], epoch, pendingOwner] = await Promise.all([
-      client.readContract({ ...contract, functionName: 'operatorPage', args: [offset] }),
-      client.readContract({ ...contract, functionName: 'epoch' }),
-      client.readContract({ ...contract, functionName: 'pendingOwner' }),
-    ])
-    const operators = await Promise.all(accounts.map(async (operator) => {
-      const [operatorEpoch, revision, expiresAt, mode] = await client.readContract({
-        ...contract, functionName: 'operatorPolicy', args: [operator],
-      })
-      return { account: operator, revision, expiresAt, mode: epoch === operatorEpoch ? mode : 0 }
-    }))
-    return { operators, total, pendingOwner, timestamp: block.timestamp }
-  }, [access, client, offset])
-  const team = useV3Query(access ? `${access}:team:${offset}` : '', load, 15_000)
+    const pendingOwner = await client.readContract({ ...contract, functionName: 'pendingOwner' })
+    const operators: { account: Address; revision: bigint; expiresAt: bigint; mode: number }[] = []
+    if (owner) {
+      const [epoch, [firstPage, total]] = await Promise.all([
+        client.readContract({ ...contract, functionName: 'epoch' }),
+        client.readContract({ ...contract, functionName: 'operatorPage', args: [0n] }),
+      ])
+      for (let offset = 0n; offset < total; offset += BigInt(operatorPageSize)) {
+        const accounts = offset === 0n ? firstPage : (await client.readContract({
+          ...contract, functionName: 'operatorPage', args: [offset],
+        }))[0]
+        const policies = await Promise.all(accounts.map(async (operator) => {
+          const [operatorEpoch, revision, expiresAt, mode] = await client.readContract({
+            ...contract, functionName: 'operatorPolicy', args: [operator],
+          })
+          return { account: operator, revision, expiresAt, mode: epoch === operatorEpoch ? mode : 0 }
+        }))
+        operators.push(...policies.filter((operator) => !isAddressEqual(operator.account, studio.admin)))
+      }
+    }
+    return { operators, pendingOwner, timestamp: block.timestamp }
+  }, [access, client, owner, studio.admin])
+  const team = useV3Query(access ? `${access}:team:${studio.admin}:${owner}` : '', load, 15_000)
   const activityAccount = owner ? editor.account : account
   const loadActivity = useCallback(async () => {
     if (!access || !activityAccount) return []
@@ -190,6 +285,48 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
 
   if (!access) return null
   const eligible = studio.supported.filter(({ decimals }) => decimals !== null)
+  const roster = (team.data?.operators ?? []).map((operator) => {
+    const expired = Boolean(operator.expiresAt && operator.expiresAt <= (team.data?.timestamp ?? 0n))
+    const active = operator.mode !== 0 && !expired
+    const archived = !active && archive?.key === archiveKey &&
+      archive.entries[operator.account.toLowerCase()] === String(operator.revision)
+    return { ...operator, active, archived, status: active ? 'Active' : operator.mode && expired ? 'Expired' : 'Inactive' }
+  }).sort((a, b) => Number(b.active) - Number(a.active))
+  const countByFilter = {
+    All: roster.filter((operator) => !operator.archived).length,
+    Active: roster.filter((operator) => operator.active).length,
+    Inactive: roster.filter((operator) => !operator.active && !operator.archived).length,
+    Archived: roster.filter((operator) => operator.archived).length,
+  }
+  const searchTerm = search.trim().toLowerCase()
+  const matching = roster.filter((operator) => {
+    if (!operator.account.toLowerCase().includes(searchTerm)) return false
+    if (filter === 'Archived') return operator.archived
+    if (operator.archived) return false
+    return filter === 'All' || operator.active === (filter === 'Active')
+  })
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(matching.length / operatorPageSize) - 1))
+  const updateArchive = (operator: typeof roster[number]) => {
+    if (!owner || operator.active) return
+    const entries = readArchive(archiveKey)
+    if (operator.archived) delete entries[operator.account.toLowerCase()]
+    else entries[operator.account.toLowerCase()] = String(operator.revision)
+    try {
+      window.localStorage.setItem(archiveKey, JSON.stringify(entries))
+      setArchive({ key: archiveKey, entries })
+      setRosterFeedback(operator.archived ? 'Wallet restored to Inactive.' : 'Wallet moved to Archived.')
+    } catch {
+      setRosterFeedback('Browser storage is unavailable. The list was kept as is.')
+    }
+  }
+  const copyWallet = async (wallet: Address) => {
+    try {
+      await navigator.clipboard.writeText(wallet)
+      setRosterFeedback('Wallet address copied.')
+    } catch {
+      setRosterFeedback('Could not copy the wallet address. You can select and copy it.')
+    }
+  }
   const finishVerification = () => {
     pendingVerification.current = undefined
     confirmedReceipt.current = undefined
@@ -362,8 +499,15 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
 
   return (
     <Frame aria-label="Team and access">
-      <Panel>
-        <OwnerIdentity><strong>Owner</strong><code>{studio.admin}</code></OwnerIdentity>
+      <OwnerPanel aria-label="Deployment owner">
+        <OwnerHeading>
+          <OwnerIdentity>
+            <h2>Owner</h2>
+            <code>{studio.admin}</code>
+            {owner && <V3Muted>Connected wallet</V3Muted>}
+          </OwnerIdentity>
+          <SmallButton type="button" $secondary onClick={() => void copyWallet(studio.admin)}>Copy address</SmallButton>
+        </OwnerHeading>
         {team.data?.pendingOwner && !isAddressEqual(team.data.pendingOwner, zeroAddress) && (
           <V3Muted>Pending owner · <code>{team.data.pendingOwner}</code></V3Muted>
         )}
@@ -372,7 +516,8 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
             Accept ownership
           </V3Button>
         )}
-      </Panel>
+      </OwnerPanel>
+      <RosterFeedback role="status">{rosterFeedback && <V3Muted>{rosterFeedback}</V3Muted>}</RosterFeedback>
       {!owner && own.data && (
         <Panel aria-label="Your operator access">
           <OwnerIdentity><strong>{own.data.active ? 'Operator · Active' : own.data.revoked ? 'Operator · Inactive' : 'Operator · Expired'}</strong><code>{account}</code></OwnerIdentity>
@@ -401,27 +546,64 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
               <h2>Operators</h2>
               <V3Button type="button" disabled={locked} onClick={() => void open()}>Add operator</V3Button>
             </TeamHeading>
-            {team.loading && <V3Muted role="status">Reading current access…</V3Muted>}
+            <Filters>
+              <V3Field>
+                Search wallets
+                <input type="search" name="operator-search" value={search} placeholder="Wallet address" onChange={(event) => {
+                  setSearch(event.target.value)
+                  setPage(0)
+                }} />
+              </V3Field>
+              <div role="group" aria-label="Filter operators">
+                {operatorFilters.map((value) => (
+                  <FilterButton key={value} type="button" $secondary={filter !== value} aria-pressed={filter === value}
+                    onClick={() => {
+                      setFilter(value)
+                      setPage(0)
+                      setRosterFeedback('')
+                    }}>
+                    {value}{team.data && ` ${countByFilter[value]}`}
+                  </FilterButton>
+                ))}
+              </div>
+            </Filters>
+            {filter === 'Archived' && <V3Muted>Archived wallets are hidden in this browser. You can restore them at any time.</V3Muted>}
+            {team.loading && !team.data && <V3Muted role="status">Reading current access…</V3Muted>}
             {team.error && <V3Error role="alert">{team.error}</V3Error>}
-            {team.data?.operators.length === 0 && <V3Muted>Authorized wallets will appear here.</V3Muted>}
-            {team.data?.operators.map((operator) => {
-              const status = !operator.mode ? 'Inactive' : operator.expiresAt && operator.expiresAt <= team.data!.timestamp
-                ? 'Expired' : operator.mode === 2 ? 'Active · Unlimited budget' : 'Active · Limited budget'
-              return (
-                <Member key={operator.account}>
-                  <div><strong>{status}</strong><code>{operator.account}</code></div>
-                  <V3Button type="button" $secondary disabled={locked} onClick={() => void open(operator)}>Manage</V3Button>
-                </Member>
-              )
-            })}
-            <V3Actions>
-              {offset > 0n && <V3Button type="button" $secondary onClick={() => setOffset(offset - 20n)}>Previous</V3Button>}
-              {team.data && offset + 20n < team.data.total && (
-                <V3Button type="button" $secondary onClick={() => setOffset(offset + 20n)}>Next</V3Button>
-              )}
-            </V3Actions>
+            {team.data && !matching.length && <V3Muted>{searchTerm ? 'No matching wallets.' :
+              filter === 'Archived' ? 'No archived wallets.' : filter === 'All' ? 'No operators to display.' : `No ${filter.toLowerCase()} operators.`}</V3Muted>}
+            {matching.length > 0 && (
+              <div role="list" aria-label="Operator wallets">
+                {matching.slice(currentPage * operatorPageSize, (currentPage + 1) * operatorPageSize).map((operator) => (
+                  <Member key={operator.account} role="listitem">
+                    <div>
+                      <Status $active={operator.active}>{operator.status}</Status>
+                      <code>{operator.account}</code>
+                      {operator.active && <V3Muted>
+                        {operator.mode === 2 ? 'Unlimited budget' : 'Limited budget'} · {expirationText(operator.expiresAt)}
+                      </V3Muted>}
+                    </div>
+                    <RowActions>
+                      {!operator.archived && <SmallButton type="button" $secondary disabled={locked}
+                        onClick={() => void open(operator)}>Manage</SmallButton>}
+                      {!operator.active && <SmallButton type="button" $secondary disabled={archive?.key !== archiveKey}
+                        onClick={() => updateArchive(operator)}>{operator.archived ? 'Restore' : 'Archive'}</SmallButton>}
+                    </RowActions>
+                  </Member>
+                ))}
+              </div>
+            )}
+            {matching.length > operatorPageSize && (
+              <V3Actions>
+                <SmallButton type="button" $secondary disabled={currentPage === 0}
+                  onClick={() => setPage(currentPage - 1)}>Previous</SmallButton>
+                <V3Muted>Page {currentPage + 1} of {Math.ceil(matching.length / operatorPageSize)}</V3Muted>
+                <SmallButton type="button" $secondary disabled={(currentPage + 1) * operatorPageSize >= matching.length}
+                  onClick={() => setPage(currentPage + 1)}>Next</SmallButton>
+              </V3Actions>
+            )}
           </Panel>
-          <Panel>
+          <Settings aria-label="Deployment security">
             <details>
               <summary>Collection security</summary>
               <V3Field>Reviewed ERC-721 collection<input value={collection} onChange={(event) => setCollection(event.target.value)} /></V3Field>
@@ -455,7 +637,7 @@ export default function V3TeamAccess({ client, deployment, account, studio, getW
                 )}
               </V3Actions>
             </details>
-          </Panel>
+          </Settings>
         </>
       )}
       {!sheetOpen && progress}

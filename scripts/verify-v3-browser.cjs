@@ -1553,6 +1553,11 @@ async function testBrowser() {
         const screenshot = await command('Page.captureScreenshot', { captureBeyondViewport: false })
         fs.writeFileSync(file, Buffer.from(screenshot.data, 'base64'))
       }
+      const operatorRow = (address, status, budget) => wait(`${status} operator ${address}`, (address, status, budget) =>
+        [...document.querySelectorAll('[aria-label="Operator wallets"] [role="listitem"]')].some((row) =>
+          row.querySelector('code')?.textContent.toLowerCase() === address.toLowerCase() &&
+          row.innerText.split('\n').includes(status) && (!budget || row.innerText.includes(budget))),
+      address, status, budget)
       await viewport(1440, 900)
       await openStudio()
       await click('button', 'Team & Access')
@@ -1567,7 +1572,7 @@ async function testBrowser() {
       assert.ok(await evalPage(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))
       await capture(process.env.V3_BROWSER_TEAM_MOBILE)
       await click('dialog button', 'Authorize operator')
-      await has('Active · Limited budget')
+      await operatorRow(fixture.team.limited, 'Active', 'Limited budget')
       assert.equal(await accessRead('canOperate', [fixture.team.limited]), true)
       assert.equal((await accessRead('spending', [fixture.team.limited, fixture.token]))[2], parseEther('0.125'))
       await viewport(1440, 900)
@@ -1576,7 +1581,7 @@ async function testBrowser() {
       await click('dialog label', 'Unlimited budget')
       await click('button', 'Review access')
       await click('dialog button', 'Authorize operator')
-      await has('Active · Unlimited budget')
+      await operatorRow(fixture.team.unlimited, 'Active', 'Unlimited budget')
       assert.equal(await accessRead('canOperate', [fixture.team.unlimited]), true)
       await capture(process.env.V3_BROWSER_TEAM_DESKTOP)
 
@@ -1635,9 +1640,26 @@ async function testBrowser() {
       }, fixture.team.limited)
       await click('dialog button', 'Revoke access')
       await click('dialog button', 'Confirm revocation')
-      await has('Inactive')
+      await operatorRow(fixture.team.limited, 'Inactive')
       assert.equal(await accessRead('canOperate', [fixture.team.limited]), false)
       assert.equal(await accessRead('canOperate', [fixture.team.unlimited]), true)
+      await wait('archive the revoked operator', (address) => {
+        const row = [...document.querySelectorAll('[aria-label="Operator wallets"] [role="listitem"]')]
+          .find((entry) => entry.querySelector('code')?.textContent.toLowerCase() === address.toLowerCase())
+        const button = [...(row?.querySelectorAll('button') ?? [])].find((entry) => entry.textContent === 'Archive')
+        if (!button || button.disabled) return false
+        button.click()
+        return true
+      }, fixture.team.limited)
+      await has('Wallet moved to Archived.')
+      await wait('archived operator hidden from All', (address) =>
+        ![...document.querySelectorAll('[aria-label="Operator wallets"] code')]
+          .some((entry) => entry.textContent.toLowerCase() === address.toLowerCase()), fixture.team.limited)
+      await click('[aria-label="Filter operators"] button', 'Archived 1')
+      await operatorRow(fixture.team.limited, 'Inactive')
+      await click('[role="listitem"] button', 'Restore')
+      await has('Wallet restored to Inactive.')
+      assert.equal(await accessRead('canOperate', [fixture.team.limited]), false)
       console.log('PASS V3.12 Team & Access authorizes limited and unlimited wallets and verifies revocation on-chain')
     }
     console.log(

@@ -111,3 +111,9 @@ V3.11 havuz kurulumunu, doğrudan NFT pozisyonlarını ve fonlamayı derleme sı
 ### V3.12.0-rc · Multi-Operator and signed presentation
 
 V3.12 keeps the single Owner and independent scoped Operator wallets. The release artifact is pinned to contract source `3eecfe7` and the ledger runtime is 17,110 bytes. The protected Studio defaults to the new V3.12 deployment at `0xe1335885f0DDf3303AaE5b07dc3B352DFDc63E5C`. It was attested on chain 31337 in block 416 with runtime hash `0xd16eb75428bf32ca5ddf1beac24f54b86cb1996276e4de59bdf7038b85db7ce7`. The previous three deployments remain in the registry. The public Polygon deployment is pending independent review and release approval. [Final acceptance](../V3.12-FINAL-ACCEPTANCE.md)
+
+### Studio catalogue and operator roster
+
+On the protected test chain, V3.12 uses the 13 previously reviewed V3.10 assets alongside its two existing test tokens. The Owner approved the runtimes of 21 compatible ERC-721 collections. At block 483, read-only pool creation simulations passed for all 21 collections and all 15 tokens as the Owner and both active Operators.
+
+Studio shows the collection approval state and provides searchable reward tokens. The Owner view lists operator status, budget and expiry, and supports searching, filtering and archiving inactive wallets. The archive is reversible and stored in the current browser.
